@@ -142,6 +142,15 @@ class ThickenBuilder:
                     "expression": "0 in",
                     "parameterId": "thickness2",
                 },
+                # Onshape's thicken reads ``thickness`` (the total, split evenly
+                # over both sides) when midplane is on, and ``thickness1`` /
+                # ``thickness2`` otherwise. Without ``thickness`` a midplane
+                # thicken silently falls back to the document default (0.5 in).
+                {
+                    "btType": "BTMParameterQuantity-147",
+                    "expression": thickness_expr,
+                    "parameterId": "thickness",
+                },
             ],
         }
 

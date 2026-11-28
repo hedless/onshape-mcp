@@ -118,6 +118,20 @@ class TestListTools:
         assert "create_mate_connector" in tool_names
         assert "get_body_details" in tool_names
         assert "get_assembly_features" in tool_names
+        assert "delete_assembly_instance" in tool_names
+
+    @pytest.mark.asyncio
+    async def test_list_tools_includes_appearance_and_tab_tools(self):
+        """Appearance and tab management tools are listed."""
+        tool_names = [tool.name for tool in await list_tools()]
+
+        for tool_name in (
+            "set_part_appearance",
+            "rename_element",
+            "delete_element",
+            "get_document_contents",
+        ):
+            assert tool_name in tool_names
 
     @pytest.mark.asyncio
     async def test_list_tools_includes_feature_tools(self):
@@ -1077,8 +1091,22 @@ class TestAssemblyTools:
     @pytest.mark.asyncio
     @patch("onshape_mcp.server.assembly_manager")
     async def test_add_assembly_instance_success(self, mock_asm):
-        """Test adding an instance to assembly."""
-        mock_asm.add_instance = AsyncMock(return_value={"id": "inst1", "name": "Part 1"})
+        """Adding an instance reports the real id of the new instance.
+
+        Onshape's insert call returns an empty body; the id comes from the
+        assembly definition read before and after the insert.
+        """
+        before = {"rootAssembly": {"instances": [{"id": "old1", "name": "Base <1>"}]}}
+        after = {
+            "rootAssembly": {
+                "instances": [
+                    {"id": "old1", "name": "Base <1>"},
+                    {"id": "inst1", "name": "Part 1", "partId": "part1"},
+                ]
+            }
+        }
+        mock_asm.get_assembly_definition = AsyncMock(side_effect=[before, after])
+        mock_asm.add_instance = AsyncMock(return_value={})
 
         arguments = {
             "documentId": "doc123",
@@ -1091,12 +1119,15 @@ class TestAssemblyTools:
         result = await call_tool("add_assembly_instance", arguments)
 
         assert "Part 1" in result[0].text
-        assert "inst1" in result[0].text
+        assert "Instance ID: inst1" in result[0].text
+        assert "old1" not in result[0].text
+        assert "unknown" not in result[0].text
 
     @pytest.mark.asyncio
     @patch("onshape_mcp.server.assembly_manager")
     async def test_add_assembly_instance_error(self, mock_asm):
         """Test add instance error."""
+        mock_asm.get_assembly_definition = AsyncMock(return_value={"rootAssembly": {}})
         mock_asm.add_instance = AsyncMock(side_effect=Exception("fail"))
 
         result = await call_tool(

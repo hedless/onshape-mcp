@@ -499,3 +499,29 @@ class TestDocumentManager:
             await document_manager.create_document(name="Failed Document")
 
         assert "API Error" in str(exc_info.value)
+
+
+class TestElementManagement:
+    """Deleting tabs and reading the tab folder tree."""
+
+    @pytest.fixture
+    def manager(self, onshape_client):
+        return DocumentManager(onshape_client)
+
+    @pytest.mark.asyncio
+    async def test_delete_element(self, manager, onshape_client):
+        onshape_client.delete = AsyncMock(return_value={})
+
+        await manager.delete_element("d1", "w1", "e1")
+
+        onshape_client.delete.assert_called_once_with("/api/v9/elements/d/d1/w/w1/e/e1")
+
+    @pytest.mark.asyncio
+    async def test_get_document_contents(self, manager, onshape_client):
+        contents = {"elements": [{"id": "e1", "name": "Part Studio 1"}], "folders": {}}
+        onshape_client.get = AsyncMock(return_value=contents)
+
+        result = await manager.get_document_contents("d1", "w1")
+
+        assert result == contents
+        onshape_client.get.assert_called_once_with("/api/v9/documents/d/d1/w/w1/contents")

@@ -273,6 +273,38 @@ class DocumentManager:
 
         return elements
 
+    async def delete_element(
+        self, document_id: str, workspace_id: str, element_id: str
+    ) -> Dict[str, Any]:
+        """Delete an element (tab) from a document workspace.
+
+        Onshape refuses to delete the last element of a document. The API key
+        needs the Delete permission.
+
+        Args:
+            document_id: Document ID
+            workspace_id: Workspace ID
+            element_id: Element (tab) ID
+
+        Returns:
+            API response
+        """
+        path = f"/api/v9/elements/d/{document_id}/w/{workspace_id}/e/{element_id}"
+        return await self.client.delete(path)
+
+    async def get_document_contents(self, document_id: str, workspace_id: str) -> Dict[str, Any]:
+        """Get the tabs and the tab folder tree of a document workspace.
+
+        Read-only: the public API has no endpoint to create tab folders or to
+        move tabs into them.
+
+        Returns:
+            Raw response with "elements" (tabs) and "folders" (the folder tree,
+            a BTElementGroup-1458 whose "groups" hold folders and tab references)
+        """
+        path = f"/api/v9/documents/d/{document_id}/w/{workspace_id}/contents"
+        return await self.client.get(path)
+
     async def create_document(
         self, name: str, description: Optional[str] = None, is_public: bool = True
     ) -> DocumentInfo:

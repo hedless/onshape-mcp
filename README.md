@@ -6,7 +6,7 @@ Enhanced Model Context Protocol (MCP) server for programmatic CAD modeling with 
 
 This MCP server provides comprehensive programmatic access to Onshape's REST API, enabling:
 
-### Core Capabilities (45 tools)
+### Core Capabilities (53 tools)
 
 - **Document Discovery** - Search and list projects, find Part Studios, navigate workspaces
 - **Parametric Sketches** - Rectangles, circles, lines, and arcs on standard planes
@@ -17,6 +17,7 @@ This MCP server provides comprehensive programmatic access to Onshape's REST API
 - **FeatureScript** - Evaluate FeatureScript expressions, get bounding boxes
 - **Export** - Export Part Studios and Assemblies to STL, STEP, PARASOLID, GLTF, OBJ
 - **Part Studio Management** - Create and manage Part Studios programmatically
+- **Appearance & Tabs** - Colour parts, rename and delete tabs, read the tab folder tree
 
 ## Installation
 
@@ -61,7 +62,8 @@ ONSHAPE_SECRET_KEY=your_secret_key
 
 1. Go to [Onshape Developer Portal](https://dev-portal.onshape.com/)
 2. Sign in with your Onshape account
-3. Create a new API key
+3. Create a new API key with the Read and Write permissions, plus Delete if you want
+   `delete_element` to work
 4. Copy the Access Key and Secret Key
 
 ## Usage
@@ -123,13 +125,21 @@ For complete setup instructions, see [docs/QUICK_START.md](docs/QUICK_START.md).
 | `get_parts` | Get all parts from a Part Studio |
 | `create_document` | Create a new Onshape document |
 | `create_part_studio` | Create a new Part Studio in a document |
+| `get_document_contents` | List tabs as a tree with their tab folders (read-only) |
+| `rename_element` | Rename a tab (Part Studio, Assembly, imported file, ...) |
+| `delete_element` | Delete a tab. Needs an API key with the Delete permission. |
+| `set_part_appearance` | Set the colour (RGB 0-255) and opacity of one or more parts |
+
+Tab folders can only be read: Onshape's public REST API has no call to create a tab folder or
+move a tab into one, so organise folders in the Onshape UI.
 
 ### Assembly Tools
 
 | Tool | Description |
 |------|-------------|
 | `create_assembly` | Create a new Assembly in a document |
-| `add_assembly_instance` | Add a part or sub-assembly instance to an assembly |
+| `add_assembly_instance` | Add a part or sub-assembly instance; returns the new instance ID(s) |
+| `delete_assembly_instance` | Delete one or more instances from an assembly |
 | `get_assembly` | Get assembly structure with instances and occurrences |
 | `transform_instance` | Apply a relative transform (inches/degrees). Fails on fixed instances. |
 | `set_instance_position` | Set absolute position (resets rotation). Fails on fixed instances. |
