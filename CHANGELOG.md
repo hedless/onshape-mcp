@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `set_part_appearance`: set the colour (RGB 0-255) and opacity of one or more parts in a
+  Part Studio through the metadata API.
+- `rename_element` and `delete_element` for tabs, and `get_document_contents`, which lists
+  the tabs with their tab folders. Onshape's public API cannot create tab folders or move
+  tabs into them, so there is no tool for that. `delete_element` needs an API key with the
+  Delete permission.
+- `delete_assembly_instance`: delete one or more assembly instances by instance ID.
+
+### Fixed
+
+- `create_thicken` ignored the thickness when `midplane` was on: Onshape reads a separate
+  `thickness` parameter for a midplane thicken, which was never sent, so the part came out
+  at the document default (0.5 in). Verified live: a 12 mm midplane thicken is now 12 mm.
+- `add_assembly_instance` reported `Instance ID: unknown`. Onshape's insert call returns an
+  empty body, so the tool now reads the assembly before and after the insert and returns the
+  ID and name of every new instance.
+
 ## [0.4.0] - 2026-09-10
 
 Every feature-creation tool had been rejected by the Onshape API since mid-2026, and a fresh

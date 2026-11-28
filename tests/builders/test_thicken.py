@@ -271,7 +271,7 @@ class TestThickenBuilder:
         assert result["btType"] == "BTMFeature-134"
         assert result["name"] == "CompleteThicken"
         assert result["featureType"] == "thicken"
-        assert len(result["parameters"]) == 6
+        assert len(result["parameters"]) == 7
 
         # Verify all parameters are present
         param_ids = [p["parameterId"] for p in result["parameters"]]
@@ -281,3 +281,50 @@ class TestThickenBuilder:
         assert "thickness1" in param_ids
         assert "oppositeDirection" in param_ids
         assert "thickness2" in param_ids
+        assert "thickness" in param_ids
+
+
+class TestThickenMidplaneThickness:
+    """Regression: a midplane thicken must use the requested thickness.
+
+    Onshape reads the ``thickness`` parameter (not ``thickness1``) when midplane
+    is on. Before the fix only ``thickness1`` was sent, so a 12 mm midplane
+    thicken came out at the document default of 0.5 in (12.7 mm).
+    """
+
+    @staticmethod
+    def _param(feature, parameter_id):
+        return next(p for p in feature["parameters"] if p["parameterId"] == parameter_id)
+
+    def test_midplane_sends_total_thickness(self):
+        thickness_in = 12 / 25.4
+        feature = (
+            ThickenBuilder(name="Plate", sketch_feature_id="sk1")
+            .set_thickness(thickness_in)
+            .set_midplane(True)
+            .build()["feature"]
+        )
+
+        assert self._param(feature, "midplane")["value"] is True
+        assert self._param(feature, "thickness")["expression"] == f"{thickness_in} in"
+        assert self._param(feature, "thickness")["btType"] == "BTMParameterQuantity-147"
+
+    def test_midplane_with_variable_thickness(self):
+        feature = (
+            ThickenBuilder(name="Plate", sketch_feature_id="sk1")
+            .set_thickness(0, variable_name="wall")
+            .set_midplane(True)
+            .build()["feature"]
+        )
+
+        assert self._param(feature, "thickness")["expression"] == "#wall"
+
+    def test_one_sided_thickness_still_in_thickness1(self):
+        feature = (
+            ThickenBuilder(name="Plate", sketch_feature_id="sk1")
+            .set_thickness(0.25)
+            .build()["feature"]
+        )
+
+        assert self._param(feature, "thickness1")["expression"] == "0.25 in"
+        assert self._param(feature, "thickness")["expression"] == "0.25 in"

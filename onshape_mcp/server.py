@@ -27,6 +27,7 @@ from .api.assemblies import AssemblyManager
 from .api.featurescript import FeatureScriptManager
 from .api.export import ExportManager
 from .api.visuals import VisualsManager
+from .api.metadata import MetadataManager
 from .builders.mate import MateBuilder, MateConnectorBuilder, MateType, build_transform_matrix
 from .builders.fillet import FilletBuilder
 from .builders.chamfer import ChamferBuilder, ChamferType
@@ -61,6 +62,7 @@ assembly_manager = AssemblyManager(client)
 featurescript_manager = FeatureScriptManager(client)
 export_manager = ExportManager(client)
 visuals_manager = VisualsManager(client)
+metadata_manager = MetadataManager(client)
 
 
 async def _create_axis_edge(document_id: str, workspace_id: str, element_id: str, axis: str) -> str:
@@ -1274,10 +1276,25 @@ async def list_tools() -> list[Tool]:
                         "description": "iso/isometric, a named view (top/bottom/front/back/left/right), or a raw 12-number view matrix",
                         "default": "iso",
                     },
-                    "outputWidth": {"type": "integer", "description": "Image width in pixels", "default": 800},
-                    "outputHeight": {"type": "integer", "description": "Image height in pixels", "default": 600},
-                    "showAllParts": {"type": "boolean", "description": "Show all parts regardless of visibility settings", "default": True},
-                    "outputPath": {"type": "string", "description": "Optional local file path to also save the PNG to"},
+                    "outputWidth": {
+                        "type": "integer",
+                        "description": "Image width in pixels",
+                        "default": 800,
+                    },
+                    "outputHeight": {
+                        "type": "integer",
+                        "description": "Image height in pixels",
+                        "default": 600,
+                    },
+                    "showAllParts": {
+                        "type": "boolean",
+                        "description": "Show all parts regardless of visibility settings",
+                        "default": True,
+                    },
+                    "outputPath": {
+                        "type": "string",
+                        "description": "Optional local file path to also save the PNG to",
+                    },
                 },
                 "required": ["documentId", "workspaceId", "elementId"],
             },
@@ -1296,10 +1313,25 @@ async def list_tools() -> list[Tool]:
                         "description": "iso/isometric, a named view (top/bottom/front/back/left/right), or a raw 12-number view matrix",
                         "default": "iso",
                     },
-                    "outputWidth": {"type": "integer", "description": "Image width in pixels", "default": 800},
-                    "outputHeight": {"type": "integer", "description": "Image height in pixels", "default": 600},
-                    "showAllParts": {"type": "boolean", "description": "Show all parts regardless of visibility settings", "default": True},
-                    "outputPath": {"type": "string", "description": "Optional local file path to also save the PNG to"},
+                    "outputWidth": {
+                        "type": "integer",
+                        "description": "Image width in pixels",
+                        "default": 800,
+                    },
+                    "outputHeight": {
+                        "type": "integer",
+                        "description": "Image height in pixels",
+                        "default": 600,
+                    },
+                    "showAllParts": {
+                        "type": "boolean",
+                        "description": "Show all parts regardless of visibility settings",
+                        "default": True,
+                    },
+                    "outputPath": {
+                        "type": "string",
+                        "description": "Optional local file path to also save the PNG to",
+                    },
                 },
                 "required": ["documentId", "workspaceId", "elementId"],
             },
@@ -1428,10 +1460,173 @@ async def list_tools() -> list[Tool]:
                 "required": ["documentId", "workspaceId", "elementId", "instanceId", "faceId"],
             },
         ),
+        # === Appearance, tab and instance management ===
+        Tool(
+            name="set_part_appearance",
+            description=(
+                "Set the colour (RGB 0-255) and optionally the opacity (0-255, 255 = opaque) "
+                "of one or more parts in a Part Studio. Part ids are the deterministic ids "
+                "get_parts returns (e.g. 'JHD'). Assembly instances show the part's colour."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "partIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Part ids to colour (all get the same colour)",
+                    },
+                    "partId": {
+                        "type": "string",
+                        "description": "A single part id (alternative to partIds)",
+                    },
+                    "color": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 0, "maximum": 255},
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[red, green, blue], each 0-255",
+                    },
+                    "opacity": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "Optional opacity, 0 (invisible) to 255 (opaque). Default 255.",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId", "color"],
+            },
+        ),
+        Tool(
+            name="rename_element",
+            description="Rename an element (tab) such as a Part Studio, Assembly or imported file",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Element (tab) ID"},
+                    "name": {"type": "string", "description": "New tab name"},
+                },
+                "required": ["documentId", "workspaceId", "elementId", "name"],
+            },
+        ),
+        Tool(
+            name="delete_element",
+            description=(
+                "Delete an element (tab) from a document workspace. Cannot be undone through "
+                "the API (restore it from the document history in Onshape). Onshape refuses to "
+                "delete the last tab. Needs an API key with the Delete permission."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Element (tab) ID to delete"},
+                },
+                "required": ["documentId", "workspaceId", "elementId"],
+            },
+        ),
+        Tool(
+            name="get_document_contents",
+            description=(
+                "List the tabs of a document workspace with their tab folders, as a tree. "
+                "Read-only: Onshape's public API cannot create tab folders or move tabs "
+                "into them; do that in the Onshape UI."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                },
+                "required": ["documentId", "workspaceId"],
+            },
+        ),
+        Tool(
+            name="delete_assembly_instance",
+            description=(
+                "Delete one or more instances from an assembly, by the instance ids "
+                "get_assembly / add_assembly_instance return. Mates that reference the "
+                "instance are left with missing references. Needs an API key with the "
+                "Delete permission."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Assembly element ID"},
+                    "instanceIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Instance ids to delete",
+                    },
+                    "instanceId": {
+                        "type": "string",
+                        "description": "A single instance id (alternative to instanceIds)",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId"],
+            },
+        ),
     ]
 
 
 METERS_TO_INCHES = 1 / 0.0254
+
+
+def _http_error_text(e: httpx.HTTPStatusError) -> str:
+    """Short description of an Onshape HTTP error, with a hint for 403."""
+    status = e.response.status_code
+    try:
+        message = e.response.json().get("message", "")
+    except Exception:
+        message = e.response.text[:200]
+    text = f"API returned {status}" + (f": {message}" if message else "")
+    if status == 403:
+        text += (
+            " (the API key may lack the needed permission; deleting needs an API key "
+            "with the Delete scope, editing one with Write)"
+        )
+    return text
+
+
+def _ids_from_arguments(arguments: dict, plural: str, singular: str) -> list[str]:
+    """Collect ids from a list argument and/or a single-id argument, without duplicates."""
+    ids = list(arguments.get(plural) or [])
+    if arguments.get(singular):
+        ids.append(arguments[singular])
+    return list(dict.fromkeys(ids))
+
+
+def _root_instances(assembly_definition: dict) -> list[dict]:
+    """Top-level instances of an assembly definition."""
+    return assembly_definition.get("rootAssembly", {}).get("instances", [])
+
+
+def _format_folder_tree(group: dict, names: dict, seen: set, indent: int = 0) -> list[str]:
+    """Render a BTElementGroup-1458 folder tree as indented lines.
+
+    Adds every tab id it lists to ``seen``.
+    """
+    lines: list[str] = []
+    pad = "  " * indent
+    for child in group.get("groups", []):
+        if "elementId" in child:
+            element_id = child["elementId"]
+            seen.add(element_id)
+            name, element_type = names.get(element_id, ("(unknown tab)", ""))
+            suffix = f" [{element_type}]" if element_type else ""
+            lines.append(f"{pad}- {name}{suffix} (ID: {element_id})")
+        else:
+            lines.append(f"{pad}+ Folder: {child.get('groupName') or '(unnamed)'}")
+            lines.extend(_format_folder_tree(child, names, seen, indent + 1))
+    return lines
 
 
 def _enrich_rectangular_body(
@@ -2393,7 +2588,13 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
 
     elif name == "add_assembly_instance":
         try:
-            result = await assembly_manager.add_instance(
+            # Onshape's insert-instance call returns an empty body, so the new
+            # instance ids come from comparing the assembly before and after.
+            before = await assembly_manager.get_assembly_definition(
+                arguments["documentId"], arguments["workspaceId"], arguments["elementId"]
+            )
+            before_ids = {inst.get("id") for inst in _root_instances(before)}
+            await assembly_manager.add_instance(
                 document_id=arguments["documentId"],
                 workspace_id=arguments["workspaceId"],
                 element_id=arguments["elementId"],
@@ -2401,12 +2602,30 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 part_id=arguments.get("partId"),
                 is_assembly=arguments.get("isAssembly", False),
             )
-            instance_id = result.get("id", "unknown")
-            instance_name = result.get("name", "unnamed")
+            after = await assembly_manager.get_assembly_definition(
+                arguments["documentId"], arguments["workspaceId"], arguments["elementId"]
+            )
+            new_instances = [
+                inst for inst in _root_instances(after) if inst.get("id") not in before_ids
+            ]
+            if not new_instances:
+                return [
+                    TextContent(
+                        type="text",
+                        text="Insert call succeeded, but no new instance appeared in the "
+                        "assembly. Check get_assembly.",
+                    )
+                ]
+            lines = [
+                f"- '{inst.get('name', 'unnamed')}' Instance ID: {inst.get('id')}"
+                + (f" (part {inst['partId']})" if inst.get("partId") else "")
+                for inst in new_instances
+            ]
             return [
                 TextContent(
                     type="text",
-                    text=f"Added instance '{instance_name}' to assembly.\nInstance ID: {instance_id}",
+                    text=f"Added {len(new_instances)} instance(s) to assembly:\n"
+                    + "\n".join(lines),
                 )
             ]
         except httpx.HTTPStatusError as e:
@@ -3048,12 +3267,19 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 show_all_parts=arguments.get("showAllParts", True),
                 output_path=arguments.get("outputPath"),
             )
-            content: list[Any] = [ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])]
+            content: list[Any] = [
+                ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])
+            ]
             if result.get("path"):
                 content.append(TextContent(type="text", text=f"Saved to {result['path']}"))
             return content
         except httpx.HTTPStatusError as e:
-            return [TextContent(type="text", text=f"Error capturing screenshot: API returned {e.response.status_code}.")]
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error capturing screenshot: API returned {e.response.status_code}.",
+                )
+            ]
         except Exception as e:
             return [TextContent(type="text", text=f"Error capturing screenshot: {str(e)}")]
 
@@ -3069,12 +3295,19 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 show_all_parts=arguments.get("showAllParts", True),
                 output_path=arguments.get("outputPath"),
             )
-            content: list[Any] = [ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])]
+            content: list[Any] = [
+                ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])
+            ]
             if result.get("path"):
                 content.append(TextContent(type="text", text=f"Saved to {result['path']}"))
             return content
         except httpx.HTTPStatusError as e:
-            return [TextContent(type="text", text=f"Error capturing screenshot: API returned {e.response.status_code}.")]
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error capturing screenshot: API returned {e.response.status_code}.",
+                )
+            ]
         except Exception as e:
             return [TextContent(type="text", text=f"Error capturing screenshot: {str(e)}")]
 
@@ -3391,6 +3624,141 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
             ]
         except Exception as e:
             return [TextContent(type="text", text=f"Error querying face CS: {str(e)}")]
+
+    elif name == "set_part_appearance":
+        try:
+            part_ids = _ids_from_arguments(arguments, "partIds", "partId")
+            if not part_ids:
+                return [
+                    TextContent(
+                        type="text",
+                        text="Error setting appearance: give partIds or partId (from get_parts).",
+                    )
+                ]
+            color = arguments["color"]
+            opacity = arguments.get("opacity")
+            result = await metadata_manager.set_parts_appearance(
+                arguments["documentId"],
+                arguments["workspaceId"],
+                arguments["elementId"],
+                part_ids,
+                color,
+                opacity,
+            )
+            rgb = "rgb(" + ", ".join(str(int(c)) for c in color) + ")"
+            opacity_text = f", opacity {opacity}" if opacity is not None else ""
+            lines = []
+            if result["updated"]:
+                lines.append(
+                    f"Set {rgb}{opacity_text} on {len(result['updated'])} part(s): "
+                    + ", ".join(result["updated"])
+                )
+            for part_id, error in result["failed"].items():
+                lines.append(f"Failed for part {part_id}: {error}")
+            return [TextContent(type="text", text="\n".join(lines))]
+        except ValueError as e:
+            return [TextContent(type="text", text=f"Error setting appearance: {e}")]
+        except Exception as e:
+            logger.exception("Unexpected error setting part appearance")
+            return [TextContent(type="text", text=f"Error setting appearance: {str(e)}")]
+
+    elif name == "rename_element":
+        try:
+            await metadata_manager.rename_element(
+                arguments["documentId"],
+                arguments["workspaceId"],
+                arguments["elementId"],
+                arguments["name"],
+            )
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Renamed element {arguments['elementId']} to '{arguments['name']}'.",
+                )
+            ]
+        except httpx.HTTPStatusError as e:
+            return [TextContent(type="text", text=f"Error renaming element: {_http_error_text(e)}")]
+        except ValueError as e:
+            return [TextContent(type="text", text=f"Error renaming element: {e}")]
+        except Exception as e:
+            logger.exception("Unexpected error renaming element")
+            return [TextContent(type="text", text=f"Error renaming element: {str(e)}")]
+
+    elif name == "delete_element":
+        try:
+            await document_manager.delete_element(
+                arguments["documentId"], arguments["workspaceId"], arguments["elementId"]
+            )
+            return [TextContent(type="text", text=f"Deleted element {arguments['elementId']}.")]
+        except httpx.HTTPStatusError as e:
+            return [TextContent(type="text", text=f"Error deleting element: {_http_error_text(e)}")]
+        except Exception as e:
+            logger.exception("Unexpected error deleting element")
+            return [TextContent(type="text", text=f"Error deleting element: {str(e)}")]
+
+    elif name == "get_document_contents":
+        try:
+            contents = await document_manager.get_document_contents(
+                arguments["documentId"], arguments["workspaceId"]
+            )
+            names = {
+                e.get("id"): (e.get("name", ""), e.get("prettyType") or e.get("elementType", ""))
+                for e in contents.get("elements", [])
+            }
+            listed: set = set()
+            lines = _format_folder_tree(contents.get("folders") or {}, names, listed)
+            unlisted = [eid for eid in names if eid not in listed]
+            for eid in unlisted:
+                name_, type_ = names[eid]
+                lines.append(f"- {name_} [{type_}] (ID: {eid}) (not in the folder tree)")
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Document tabs ({len(names)}), '+' marks a tab folder:\n"
+                    + "\n".join(lines),
+                )
+            ]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text", text=f"Error getting document contents: {_http_error_text(e)}"
+                )
+            ]
+        except Exception as e:
+            logger.exception("Unexpected error getting document contents")
+            return [TextContent(type="text", text=f"Error getting document contents: {str(e)}")]
+
+    elif name == "delete_assembly_instance":
+        instance_ids = _ids_from_arguments(arguments, "instanceIds", "instanceId")
+        if not instance_ids:
+            return [
+                TextContent(
+                    type="text",
+                    text="Error deleting instance: give instanceIds or instanceId.",
+                )
+            ]
+        deleted: list[str] = []
+        failed: list[str] = []
+        for instance_id in instance_ids:
+            try:
+                await assembly_manager.delete_instance(
+                    arguments["documentId"],
+                    arguments["workspaceId"],
+                    arguments["elementId"],
+                    instance_id,
+                )
+                deleted.append(instance_id)
+            except httpx.HTTPStatusError as e:
+                failed.append(f"{instance_id}: {_http_error_text(e)}")
+            except Exception as e:
+                logger.exception("Unexpected error deleting assembly instance")
+                failed.append(f"{instance_id}: {str(e)}")
+        lines = []
+        if deleted:
+            lines.append(f"Deleted {len(deleted)} instance(s): " + ", ".join(deleted))
+        if failed:
+            lines.append("Error deleting instance(s):\n" + "\n".join(failed))
+        return [TextContent(type="text", text="\n".join(lines))]
 
     else:
         raise ValueError(f"Unknown tool: {name}")
