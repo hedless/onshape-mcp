@@ -71,7 +71,7 @@ class DocumentManager:
         """List documents in the user's account.
 
         Args:
-            filter_type: Filter by document type (0=all, 1=owned, 4=created, 5=shared)
+            filter_type: Onshape document filter (0=My Documents, 1=Created, 2=Shared)
             sort_by: Sort field (name, modifiedAt, createdAt)
             sort_order: Sort order (asc, desc)
             limit: Maximum number of documents to return
@@ -154,7 +154,7 @@ class DocumentManager:
         Args:
             query: Search query string
             limit: Maximum number of results
-            document_filter: Filter type (0=all, 1=owned, 4=created, 5=shared)
+            document_filter: Currently unused
 
         Returns:
             List of matching documents

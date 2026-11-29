@@ -648,6 +648,29 @@ class TestDocumentOperations:
         mock_document_manager.list_documents.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "arguments, expected_filter",
+        [
+            ({}, None),
+            ({"filterType": "all"}, None),
+            ({"filterType": "owned"}, "0"),
+            ({"filterType": "created"}, "1"),
+            ({"filterType": "shared"}, "2"),
+        ],
+    )
+    @patch("onshape_mcp.server.document_manager")
+    async def test_list_documents_filter_type_mapping(
+        self, mock_document_manager, arguments, expected_filter
+    ):
+        """Test that each filterType maps to the matching Onshape filter value."""
+        mock_document_manager.list_documents = AsyncMock(return_value=[])
+
+        await call_tool("list_documents", arguments)
+
+        call_kwargs = mock_document_manager.list_documents.call_args.kwargs
+        assert call_kwargs["filter_type"] == expected_filter
+
+    @pytest.mark.asyncio
     @patch("onshape_mcp.server.document_manager")
     async def test_search_documents_success(self, mock_document_manager):
         """Test successful document search."""

@@ -1938,7 +1938,7 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
     elif name == "list_documents":
         try:
             # Map filter type to API value
-            filter_map = {"all": None, "owned": "1", "created": "4", "shared": "5"}
+            filter_map = {"all": None, "owned": "0", "created": "1", "shared": "2"}
             filter_type = filter_map.get(arguments.get("filterType", "all"))
 
             documents = await document_manager.list_documents(
