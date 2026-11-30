@@ -12,6 +12,9 @@ class MateType(Enum):
     REVOLUTE = "REVOLUTE"
     SLIDER = "SLIDER"
     CYLINDRICAL = "CYLINDRICAL"
+    PLANAR = "PLANAR"
+    BALL = "BALL"
+    PARALLEL = "PARALLEL"
 
 
 class MateConnectorBuilder:

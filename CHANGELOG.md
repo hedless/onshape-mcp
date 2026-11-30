@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `create_shell`: hollow a part by removing faces (open shell) or as a closed hollow body,
+  inward or outward, thickness optionally driven by a variable.
+- `create_mirror`: mirror parts (new part or added to the source) or features across the
+  Front/Top/Right plane or a planar face.
+- `create_offset_plane`: construction plane offset from a default plane or a planar face.
+- `update_feature`: suppress, unsuppress and/or rename an existing Part Studio feature.
+- `get_mass_properties`: volume, surface area, mass, centroid and principal inertia per part
+  (mass, centroid and inertia need an assigned material).
+- `create_planar_mate`, `create_ball_mate`, `create_parallel_mate` assembly mates.
+- `scripts/live_test_extended.py`: live smoke test of the new tools against cad.onshape.com.
+  All of them were verified live on 2026-11-30.
+
 ## [0.4.0] - 2026-09-10
 
 Every feature-creation tool had been rejected by the Onshape API since mid-2026, and a fresh

@@ -34,6 +34,9 @@ from .builders.revolve import RevolveBuilder, RevolveType
 from .builders.pattern import LinearPatternBuilder, CircularPatternBuilder
 from .builders.axis_helper import build_axis_sketch
 from .builders.boolean import BooleanBuilder, BooleanType
+from .builders.shell import ShellBuilder
+from .builders.mirror import MirrorBuilder, MirrorType, MirrorOperation
+from .builders.plane import OffsetPlaneBuilder
 from .analysis.interference import check_assembly_interference, format_interference_result
 from .analysis.positioning import get_assembly_positions, set_absolute_position, align_to_face
 
@@ -83,6 +86,111 @@ async def _create_axis_edge(document_id: str, workspace_id: str, element_id: str
     if not values:
         raise RuntimeError("axis construction line produced no edge")
     return values[0]["value"]
+
+
+_SIMPLE_MATES = {
+    "create_planar_mate": (MateType.PLANAR, "Planar mate"),
+    "create_ball_mate": (MateType.BALL, "Ball mate"),
+    "create_parallel_mate": (MateType.PARALLEL, "Parallel mate"),
+}
+
+
+def _simple_mate_tool(name: str, description: str, default_name: str) -> Tool:
+    """Tool definition for a mate between two instance faces without motion limits."""
+    offsets = {
+        f"{which}Offset{axis}": {
+            "type": "number",
+            "description": f"{which.capitalize()} connector {axis} offset in inches",
+            "default": 0,
+        }
+        for which in ("first", "second")
+        for axis in "XYZ"
+    }
+    return Tool(
+        name=name,
+        description=description
+        + " Requires face IDs from Part Studio body details. Optional offsets shift connectors from face centers.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "documentId": {"type": "string", "description": "Document ID"},
+                "workspaceId": {"type": "string", "description": "Workspace ID"},
+                "elementId": {"type": "string", "description": "Assembly element ID"},
+                "name": {"type": "string", "description": "Mate name", "default": default_name},
+                "firstInstanceId": {"type": "string", "description": "First instance ID"},
+                "secondInstanceId": {"type": "string", "description": "Second instance ID"},
+                "firstFaceId": {
+                    "type": "string",
+                    "description": "Face deterministic ID on the first instance",
+                },
+                "secondFaceId": {
+                    "type": "string",
+                    "description": "Face deterministic ID on the second instance",
+                },
+                **offsets,
+            },
+            "required": [
+                "documentId",
+                "workspaceId",
+                "elementId",
+                "firstInstanceId",
+                "secondInstanceId",
+                "firstFaceId",
+                "secondFaceId",
+            ],
+        },
+    )
+
+
+async def _add_partstudio_feature(arguments: dict, feature_data: dict) -> str:
+    """Add a feature to the Part Studio named in ``arguments`` and return its feature ID."""
+    result = await partstudio_manager.add_feature(
+        arguments["documentId"],
+        arguments["workspaceId"],
+        arguments["elementId"],
+        feature_data,
+    )
+    return result.get("feature", {}).get("featureId", result.get("featureId", "unknown"))
+
+
+def _format_mass_properties(result: dict) -> str:
+    """Render the massproperties response per part in mm / cm³ / g."""
+
+    def first(values: Any) -> float | None:
+        return values[0] if isinstance(values, list) and values else None
+
+    bodies = result.get("bodies", {})
+    if not bodies:
+        return "No parts with mass properties found."
+    lines = ["Mass properties:"]
+    for part_id, body in bodies.items():
+        lines.append(f"\nPart {part_id}:")
+        volume = first(body.get("volume"))
+        if volume is not None:
+            lines.append(f"  Volume: {volume * 1e6:.3f} cm³ ({volume / 0.0254**3:.4f} in³)")
+        area = first(body.get("periphery"))
+        if area is not None:
+            lines.append(f"  Surface area: {area * 1e4:.3f} cm²")
+        mass = first(body.get("mass"))
+        if body.get("hasMass") and mass is not None:
+            lines.append(f"  Mass: {mass * 1000:.3f} g")
+        else:
+            lines.append("  Mass: n/a (no material assigned)")
+        centroid = body.get("centroid") or []
+        if not body.get("hasMass"):
+            # Onshape reports a mass-weighted centroid, all zeros without a material.
+            lines.append("  Centroid: n/a (needs a material)")
+        elif len(centroid) >= 3:
+            cx, cy, cz = (c * 1000 for c in centroid[:3])
+            lines.append(f"  Centroid: ({cx:.3f}, {cy:.3f}, {cz:.3f}) mm")
+        inertia = body.get("principalInertia")
+        if body.get("hasMass") and isinstance(inertia, list) and len(inertia) >= 3:
+            lines.append(
+                "  Principal inertia: "
+                + ", ".join(f"{v * 1e6:.4f}" for v in inertia[:3])
+                + " kg·mm²"
+            )
+    return "\n".join(lines)
 
 
 @app.list_tools()
@@ -1185,6 +1293,158 @@ async def list_tools() -> list[Tool]:
                 ],
             },
         ),
+        # === Extended Feature Tools ===
+        Tool(
+            name="create_shell",
+            description="Hollow out a part (shell). The given faces are removed and the remaining walls get the given thickness. With hollow=true, pass a body ID instead of faces to get a closed hollow part. Face/body IDs come from get_body_details.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "name": {"type": "string", "description": "Shell name", "default": "Shell"},
+                    "thickness": {"type": "number", "description": "Wall thickness in inches"},
+                    "faceIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Deterministic IDs of faces to remove (or body IDs if hollow)",
+                    },
+                    "hollow": {
+                        "type": "boolean",
+                        "description": "Closed hollow body instead of open shell",
+                        "default": False,
+                    },
+                    "outward": {
+                        "type": "boolean",
+                        "description": "Add thickness outside the original geometry",
+                        "default": False,
+                    },
+                    "variableThickness": {
+                        "type": "string",
+                        "description": "Optional variable name for thickness",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId", "thickness", "faceIds"],
+            },
+        ),
+        Tool(
+            name="create_mirror",
+            description="Mirror parts (PART: body deterministic IDs) or features (FEATURE: feature IDs) across the Front, Top or Right plane or a planar face.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "name": {"type": "string", "description": "Mirror name", "default": "Mirror"},
+                    "mirrorType": {
+                        "type": "string",
+                        "enum": ["PART", "FEATURE"],
+                        "default": "PART",
+                        "description": "Mirror bodies or features",
+                    },
+                    "entityIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Body deterministic IDs (PART) or feature IDs (FEATURE)",
+                    },
+                    "plane": {
+                        "type": "string",
+                        "description": "Mirror plane: Front, Top, Right or a planar face deterministic ID",
+                        "default": "Right",
+                    },
+                    "operationType": {
+                        "type": "string",
+                        "enum": ["NEW", "ADD"],
+                        "default": "NEW",
+                        "description": "PART only: NEW keeps a separate part, ADD unites it with the source",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId", "entityIds"],
+            },
+        ),
+        Tool(
+            name="create_offset_plane",
+            description="Create a construction plane offset from the Front, Top or Right plane or a planar face.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "name": {"type": "string", "description": "Plane name", "default": "Plane"},
+                    "reference": {
+                        "type": "string",
+                        "description": "Front, Top, Right or a planar face deterministic ID",
+                        "default": "Top",
+                    },
+                    "offset": {"type": "number", "description": "Offset distance in inches"},
+                    "flip": {
+                        "type": "boolean",
+                        "description": "Offset against the reference normal",
+                        "default": False,
+                    },
+                    "variableOffset": {
+                        "type": "string",
+                        "description": "Optional variable name for the offset",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId", "offset"],
+            },
+        ),
+        Tool(
+            name="update_feature",
+            description="Suppress, unsuppress and/or rename an existing Part Studio feature (feature IDs from get_features).",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "featureId": {"type": "string", "description": "Feature ID to change"},
+                    "suppressed": {
+                        "type": "boolean",
+                        "description": "true = suppress, false = unsuppress",
+                    },
+                    "newName": {"type": "string", "description": "New feature name"},
+                },
+                "required": ["documentId", "workspaceId", "elementId", "featureId"],
+            },
+        ),
+        Tool(
+            name="get_mass_properties",
+            description="Get volume, surface area, centroid, mass and principal moments of inertia per part. Mass needs an assigned material.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Document ID"},
+                    "workspaceId": {"type": "string", "description": "Workspace ID"},
+                    "elementId": {"type": "string", "description": "Part Studio element ID"},
+                    "partIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional part IDs (default: all parts)",
+                    },
+                },
+                "required": ["documentId", "workspaceId", "elementId"],
+            },
+        ),
+        _simple_mate_tool(
+            "create_planar_mate",
+            "Create a planar mate: the first instance slides freely on the plane of the second face and rotates about its normal (3 DOF).",
+            "Planar mate",
+        ),
+        _simple_mate_tool(
+            "create_ball_mate",
+            "Create a ball mate: the first instance rotates freely about the connector point on the second face (3 rotational DOF).",
+            "Ball mate",
+        ),
+        _simple_mate_tool(
+            "create_parallel_mate",
+            "Create a parallel mate: keeps the connector Z-axes of both faces parallel; translation and rotation about Z stay free.",
+            "Parallel mate",
+        ),
         # === FeatureScript Tools ===
         Tool(
             name="eval_featurescript",
@@ -1274,10 +1534,25 @@ async def list_tools() -> list[Tool]:
                         "description": "iso/isometric, a named view (top/bottom/front/back/left/right), or a raw 12-number view matrix",
                         "default": "iso",
                     },
-                    "outputWidth": {"type": "integer", "description": "Image width in pixels", "default": 800},
-                    "outputHeight": {"type": "integer", "description": "Image height in pixels", "default": 600},
-                    "showAllParts": {"type": "boolean", "description": "Show all parts regardless of visibility settings", "default": True},
-                    "outputPath": {"type": "string", "description": "Optional local file path to also save the PNG to"},
+                    "outputWidth": {
+                        "type": "integer",
+                        "description": "Image width in pixels",
+                        "default": 800,
+                    },
+                    "outputHeight": {
+                        "type": "integer",
+                        "description": "Image height in pixels",
+                        "default": 600,
+                    },
+                    "showAllParts": {
+                        "type": "boolean",
+                        "description": "Show all parts regardless of visibility settings",
+                        "default": True,
+                    },
+                    "outputPath": {
+                        "type": "string",
+                        "description": "Optional local file path to also save the PNG to",
+                    },
                 },
                 "required": ["documentId", "workspaceId", "elementId"],
             },
@@ -1296,10 +1571,25 @@ async def list_tools() -> list[Tool]:
                         "description": "iso/isometric, a named view (top/bottom/front/back/left/right), or a raw 12-number view matrix",
                         "default": "iso",
                     },
-                    "outputWidth": {"type": "integer", "description": "Image width in pixels", "default": 800},
-                    "outputHeight": {"type": "integer", "description": "Image height in pixels", "default": 600},
-                    "showAllParts": {"type": "boolean", "description": "Show all parts regardless of visibility settings", "default": True},
-                    "outputPath": {"type": "string", "description": "Optional local file path to also save the PNG to"},
+                    "outputWidth": {
+                        "type": "integer",
+                        "description": "Image width in pixels",
+                        "default": 800,
+                    },
+                    "outputHeight": {
+                        "type": "integer",
+                        "description": "Image height in pixels",
+                        "default": 600,
+                    },
+                    "showAllParts": {
+                        "type": "boolean",
+                        "description": "Show all parts regardless of visibility settings",
+                        "default": True,
+                    },
+                    "outputPath": {
+                        "type": "string",
+                        "description": "Optional local file path to also save the PNG to",
+                    },
                 },
                 "required": ["documentId", "workspaceId", "elementId"],
             },
@@ -2965,6 +3255,162 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
         except Exception as e:
             return [TextContent(type="text", text=f"Error creating boolean: {str(e)}")]
 
+    elif name == "create_shell":
+        try:
+            shell = ShellBuilder(
+                name=arguments.get("name", "Shell"),
+                thickness=arguments["thickness"],
+                hollow=arguments.get("hollow", False),
+                outward=arguments.get("outward", False),
+            )
+            for face_id in arguments["faceIds"]:
+                shell.add_face(face_id)
+            if arguments.get("variableThickness"):
+                shell.set_thickness(
+                    arguments["thickness"], variable_name=arguments["variableThickness"]
+                )
+            feature_id = await _add_partstudio_feature(arguments, shell.build())
+            return [TextContent(type="text", text=f"Created shell. Feature ID: {feature_id}")]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error creating shell: API returned {e.response.status_code}.",
+                )
+            ]
+        except Exception as e:
+            return [TextContent(type="text", text=f"Error creating shell: {str(e)}")]
+
+    elif name == "create_mirror":
+        try:
+            mirror = MirrorBuilder(
+                name=arguments.get("name", "Mirror"),
+                mirror_type=MirrorType[arguments.get("mirrorType", "PART")],
+                plane=arguments.get("plane", "Right"),
+                operation=MirrorOperation[arguments.get("operationType", "NEW")],
+            )
+            for entity_id in arguments["entityIds"]:
+                mirror.add_entity(entity_id)
+            feature_id = await _add_partstudio_feature(arguments, mirror.build())
+            return [TextContent(type="text", text=f"Created mirror. Feature ID: {feature_id}")]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error creating mirror: API returned {e.response.status_code}.",
+                )
+            ]
+        except Exception as e:
+            return [TextContent(type="text", text=f"Error creating mirror: {str(e)}")]
+
+    elif name == "create_offset_plane":
+        try:
+            plane = OffsetPlaneBuilder(
+                name=arguments.get("name", "Plane"),
+                reference=arguments.get("reference", "Top"),
+                offset=arguments["offset"],
+                flip=arguments.get("flip", False),
+            )
+            if arguments.get("variableOffset"):
+                plane.set_offset(arguments["offset"], variable_name=arguments["variableOffset"])
+            feature_id = await _add_partstudio_feature(arguments, plane.build())
+            return [
+                TextContent(type="text", text=f"Created offset plane. Feature ID: {feature_id}")
+            ]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error creating plane: API returned {e.response.status_code}.",
+                )
+            ]
+        except Exception as e:
+            return [TextContent(type="text", text=f"Error creating plane: {str(e)}")]
+
+    elif name == "update_feature":
+        try:
+            await partstudio_manager.modify_feature(
+                arguments["documentId"],
+                arguments["workspaceId"],
+                arguments["elementId"],
+                arguments["featureId"],
+                suppressed=arguments.get("suppressed"),
+                new_name=arguments.get("newName"),
+            )
+            changes = []
+            if arguments.get("suppressed") is not None:
+                changes.append("suppressed" if arguments["suppressed"] else "unsuppressed")
+            if arguments.get("newName"):
+                changes.append(f"renamed to '{arguments['newName']}'")
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Feature {arguments['featureId']} {' and '.join(changes)}.",
+                )
+            ]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error updating feature: API returned {e.response.status_code}.",
+                )
+            ]
+        except Exception as e:
+            return [TextContent(type="text", text=f"Error updating feature: {str(e)}")]
+
+    elif name == "get_mass_properties":
+        try:
+            result = await partstudio_manager.get_mass_properties(
+                arguments["documentId"],
+                arguments["workspaceId"],
+                arguments["elementId"],
+                part_ids=arguments.get("partIds"),
+            )
+            return [TextContent(type="text", text=_format_mass_properties(result))]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error getting mass properties: API returned {e.response.status_code}.",
+                )
+            ]
+        except Exception as e:
+            return [TextContent(type="text", text=f"Error getting mass properties: {str(e)}")]
+
+    elif name in _SIMPLE_MATES:
+        mate_type, default_name = _SIMPLE_MATES[name]
+        try:
+            mate_name = arguments.get("name", default_name)
+            feature_id = await _create_mate(
+                assembly_manager,
+                arguments["documentId"],
+                arguments["workspaceId"],
+                arguments["elementId"],
+                arguments["firstInstanceId"],
+                arguments["secondInstanceId"],
+                arguments["firstFaceId"],
+                arguments["secondFaceId"],
+                mate_name,
+                mate_type,
+                first_offset=_extract_offsets(arguments, "first"),
+                second_offset=_extract_offsets(arguments, "second"),
+            )
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Created {default_name.lower()} '{mate_name}'. Feature ID: {feature_id}",
+                )
+            ]
+        except httpx.HTTPStatusError as e:
+            return [
+                TextContent(
+                    type="text", text=f"Error creating mate: API returned {e.response.status_code}."
+                )
+            ]
+        except Exception as e:
+            logger.exception("Unexpected error creating mate")
+            return [TextContent(type="text", text=f"Error creating mate: {str(e)}")]
+
     elif name == "eval_featurescript":
         try:
             result = await featurescript_manager.evaluate(
@@ -3048,12 +3494,19 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 show_all_parts=arguments.get("showAllParts", True),
                 output_path=arguments.get("outputPath"),
             )
-            content: list[Any] = [ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])]
+            content: list[Any] = [
+                ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])
+            ]
             if result.get("path"):
                 content.append(TextContent(type="text", text=f"Saved to {result['path']}"))
             return content
         except httpx.HTTPStatusError as e:
-            return [TextContent(type="text", text=f"Error capturing screenshot: API returned {e.response.status_code}.")]
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error capturing screenshot: API returned {e.response.status_code}.",
+                )
+            ]
         except Exception as e:
             return [TextContent(type="text", text=f"Error capturing screenshot: {str(e)}")]
 
@@ -3069,12 +3522,19 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 show_all_parts=arguments.get("showAllParts", True),
                 output_path=arguments.get("outputPath"),
             )
-            content: list[Any] = [ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])]
+            content: list[Any] = [
+                ImageContent(type="image", data=result["data"], mimeType=result["mimeType"])
+            ]
             if result.get("path"):
                 content.append(TextContent(type="text", text=f"Saved to {result['path']}"))
             return content
         except httpx.HTTPStatusError as e:
-            return [TextContent(type="text", text=f"Error capturing screenshot: API returned {e.response.status_code}.")]
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Error capturing screenshot: API returned {e.response.status_code}.",
+                )
+            ]
         except Exception as e:
             return [TextContent(type="text", text=f"Error capturing screenshot: {str(e)}")]
 
