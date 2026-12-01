@@ -3,7 +3,8 @@
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from .registry import PS, PS_REQ, dwe, num, register, string
+from .params import feature, p_query, p_quantity, p_string
+from .registry import PS, PS_REQ, dwe, feature_id_of, ids, num, register, string
 
 PART_PROPS = {**PS, "partId": string("Part ID (from get_parts)")}
 PART_REQ = PS_REQ + ["partId"]
@@ -80,6 +81,17 @@ async def get_part_properties(ctx, a):
     return "\n".join(lines)
 
 
+# Tool argument -> Onshape property name
+SETTABLE_PROPERTIES = {
+    "name": "Name",
+    "description": "Description",
+    "partNumber": "Part number",
+    "revision": "Revision",
+    "vendor": "Vendor",
+    "project": "Project",
+}
+
+
 @register(
     "set_part_properties",
     "Set part metadata: name, description, part number, revision, vendor, project. Only "
@@ -96,15 +108,7 @@ async def get_part_properties(ctx, a):
     PART_REQ,
 )
 async def set_part_properties(ctx, a):
-    mapping = {
-        "name": "Name",
-        "description": "Description",
-        "partNumber": "Part number",
-        "revision": "Revision",
-        "vendor": "Vendor",
-        "project": "Project",
-    }
-    values = {prop: a[arg] for arg, prop in mapping.items() if a.get(arg) is not None}
+    values = {prop: a[arg] for arg, prop in SETTABLE_PROPERTIES.items() if a.get(arg) is not None}
     if not values:
         raise ValueError("Give at least one property to set")
     await _update(ctx, a, values)
@@ -212,34 +216,16 @@ def material_density(name: str, density: Optional[float]) -> float:
 
 
 def material_feature(name: str, part_ids: List[str], density: float, namespace: str):
-    return {
-        "btType": "BTFeatureDefinitionCall-1406",
-        "feature": {
-            "btType": "BTMFeature-134",
-            "featureType": MATERIAL_FEATURE_TYPE,
-            "name": f"Material {name}",
-            "suppressed": False,
-            "namespace": namespace,
-            "parameters": [
-                {
-                    "btType": "BTMParameterQueryList-148",
-                    "queries": [
-                        {"btType": "BTMIndividualQuery-138", "deterministicIds": list(part_ids)}
-                    ],
-                    "parameterId": "parts",
-                },
-                {"btType": "BTMParameterString-149", "value": name, "parameterId": "materialName"},
-                {
-                    "btType": "BTMParameterQuantity-147",
-                    "isInteger": False,
-                    "value": density,
-                    "units": "",
-                    "expression": f"{density}",
-                    "parameterId": "density",
-                },
-            ],
-        },
-    }
+    return feature(
+        MATERIAL_FEATURE_TYPE,
+        f"Material {name}",
+        [
+            p_query("parts", part_ids),
+            p_string("materialName", name),
+            p_quantity("density", density, ""),
+        ],
+        namespace,
+    )
 
 
 async def material_namespace(ctx, d: str, w: str) -> str:
@@ -274,7 +260,7 @@ async def material_namespace(ctx, d: str, w: str) -> str:
     "created once per workspace).",
     {
         **PS,
-        "partIds": {"type": "array", "items": {"type": "string"}, "description": "Part IDs"},
+        "partIds": ids("Part IDs"),
         "material": string("Material name"),
         "density": num("Density in kg/m³ (optional for known materials)"),
     },
@@ -291,7 +277,7 @@ async def set_part_material(ctx, a):
     status = result.get("featureState", {}).get("featureStatus", "OK")
     if status != "OK":
         raise RuntimeError(f"material feature regenerated with status {status}")
-    fid = result.get("feature", {}).get("featureId", "unknown")
+    fid = feature_id_of(result)
     return (
         f"Assigned '{a['material']}' ({density:g} kg/m³) to {len(a['partIds'])} part(s). "
         f"Feature ID: {fid}"

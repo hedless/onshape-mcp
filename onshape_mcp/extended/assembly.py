@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 
 from .massprops import format_mass_properties
 from .parts import format_value
-from .registry import ASM, PS_REQ, boolean, dwe, register, string
+from .registry import ASM, DW, PS_REQ, boolean, dwe, register, string
 
 
 @register(
@@ -125,7 +125,7 @@ async def get_assembly_bom(ctx, a):
     "delete_variable",
     "Delete a variable from a Variable Studio; the other variables are kept.",
     {
-        **ASM,
+        **DW,
         "elementId": string("Variable Studio element ID"),
         "name": string("Variable name"),
     },

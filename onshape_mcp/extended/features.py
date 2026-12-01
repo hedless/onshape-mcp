@@ -1,11 +1,13 @@
 """Extended Part Studio feature tools: sketches, transforms, body/face edits, rollback."""
 
+import json
 import math
 from typing import Any, Dict, List, Optional
 
 from ..builders.mirror import resolve_plane_id
 from ..builders.sketch import SketchBuilder, SketchPlane
 from .fs import evaluate
+from .params import feature, p_bool, p_enum, p_quantity, p_query
 from .registry import (
     PS,
     PS_REQ,
@@ -18,70 +20,16 @@ from .registry import (
     string,
 )
 
-# --- JSON parameter helpers --------------------------------------------------
-
-
-def p_query(parameter_id: str, det_ids: List[str]) -> Dict[str, Any]:
-    return {
-        "btType": "BTMParameterQueryList-148",
-        "queries": [{"btType": "BTMIndividualQuery-138", "deterministicIds": list(det_ids)}],
-        "parameterId": parameter_id,
-        "parameterName": "",
-    }
-
-
-def p_quantity(parameter_id: str, value: float, unit: str = "in") -> Dict[str, Any]:
-    return {
-        "btType": "BTMParameterQuantity-147",
-        "isInteger": False,
-        "value": value,
-        "units": "",
-        "expression": f"{value} {unit}",
-        "parameterId": parameter_id,
-        "parameterName": "",
-    }
-
-
-def p_enum(parameter_id: str, enum_name: str, value: str) -> Dict[str, Any]:
-    return {
-        "btType": "BTMParameterEnum-145",
-        "namespace": "",
-        "enumName": enum_name,
-        "value": value,
-        "parameterId": parameter_id,
-        "parameterName": "",
-    }
-
-
-def p_bool(parameter_id: str, value: bool) -> Dict[str, Any]:
-    return {
-        "btType": "BTMParameterBoolean-144",
-        "value": bool(value),
-        "parameterId": parameter_id,
-        "parameterName": "",
-    }
-
-
-def feature(feature_type: str, name: str, parameters: List[Dict[str, Any]]) -> Dict[str, Any]:
-    return {
-        "btType": "BTFeatureDefinitionCall-1406",
-        "feature": {
-            "btType": "BTMFeature-134",
-            "featureType": feature_type,
-            "name": name,
-            "suppressed": False,
-            "namespace": "",
-            "parameters": parameters,
-        },
-    }
-
-
 # --- Feature payload builders (pure, unit tested) ------------------------------
 
 
+def _require(entity_ids, what: str = "body") -> None:
+    if not entity_ids:
+        raise ValueError(f"At least one {what} ID is required")
+
+
 def build_translate(name, body_ids, dx, dy, dz, copy=False) -> Dict[str, Any]:
-    if not body_ids:
-        raise ValueError("At least one body ID is required")
+    _require(body_ids)
     return feature(
         "transform",
         name,
@@ -97,8 +45,7 @@ def build_translate(name, body_ids, dx, dy, dz, copy=False) -> Dict[str, Any]:
 
 
 def build_rotate(name, body_ids, axis_edge_id, angle, copy=False) -> Dict[str, Any]:
-    if not body_ids:
-        raise ValueError("At least one body ID is required")
+    _require(body_ids)
     return feature(
         "transform",
         name,
@@ -113,14 +60,12 @@ def build_rotate(name, body_ids, axis_edge_id, angle, copy=False) -> Dict[str, A
 
 
 def build_delete_bodies(name, body_ids) -> Dict[str, Any]:
-    if not body_ids:
-        raise ValueError("At least one body ID is required")
+    _require(body_ids)
     return feature("deleteBodies", name, [p_query("entities", body_ids)])
 
 
 def build_offset_face(name, face_ids, distance) -> Dict[str, Any]:
-    if not face_ids:
-        raise ValueError("At least one face ID is required")
+    _require(face_ids, "face")
     return feature(
         "moveFace",
         name,
@@ -134,8 +79,7 @@ def build_offset_face(name, face_ids, distance) -> Dict[str, Any]:
 
 
 def build_split_part(name, body_ids, tool_id, keep_tools=True) -> Dict[str, Any]:
-    if not body_ids:
-        raise ValueError("At least one body ID is required")
+    _require(body_ids)
     return feature(
         "splitPart",
         name,
@@ -198,18 +142,15 @@ def add_sketch_entity(sketch: SketchBuilder, entity: Dict[str, Any]) -> None:
 async def resolve_sketch_plane(ctx, arguments: Dict[str, Any]) -> str:
     """Plane ID from ``planeFeatureId`` (e.g. an offset plane) or ``plane``."""
     if arguments.get("planeFeatureId"):
-        d, w, e = dwe(arguments)
-        result = await evaluate(
-            ctx,
-            d,
-            w,
-            e,
+        feature_id = arguments["planeFeatureId"]
+        script = (
             "function(context is Context, queries) { return transientQueriesToStrings("
-            f'evaluateQuery(context, qCreatedBy(makeId("{arguments["planeFeatureId"]}"), '
-            "EntityType.FACE))); }",
+            f"evaluateQuery(context, qCreatedBy(makeId({json.dumps(feature_id)}), "
+            "EntityType.FACE))); }"
         )
+        result = await evaluate(ctx, *dwe(arguments), script)
         if not result:
-            raise ValueError(f"Feature {arguments['planeFeatureId']} has no plane/face")
+            raise ValueError(f"Feature {feature_id} has no plane/face")
         return result[0]
     return resolve_plane_id(arguments.get("plane", "Front"))
 
@@ -228,6 +169,8 @@ async def _add_sketch(ctx, arguments, entities: List[Dict[str, Any]], default_na
     feature_id = await _add(ctx, arguments, sketch.build())
     return f"Created sketch '{name}' with {len(entities)} entities. Feature ID: {feature_id}"
 
+
+POINT = {"type": "array", "items": {"type": "number"}, "description": "[x, y] in inches"}
 
 PLANE_PROPS = {
     "plane": string(
@@ -275,7 +218,7 @@ async def create_sketch(ctx, a):
         **PS,
         "name": string("Sketch name", default="Polygon"),
         **PLANE_PROPS,
-        "center": {"type": "array", "items": {"type": "number"}, "description": "[x, y] in"},
+        "center": POINT,
         "sides": {"type": "integer", "description": "Number of sides (>= 3)"},
         "radius": num("Circumscribed radius in inches"),
     },
@@ -293,8 +236,8 @@ async def create_sketch_polygon(ctx, a):
         **PS,
         "name": string("Sketch name", default="Slot"),
         **PLANE_PROPS,
-        "start": {"type": "array", "items": {"type": "number"}, "description": "[x, y] in"},
-        "end": {"type": "array", "items": {"type": "number"}, "description": "[x, y] in"},
+        "start": POINT,
+        "end": POINT,
         "width": num("Slot width in inches"),
     },
     PS_REQ + ["start", "end", "width"],

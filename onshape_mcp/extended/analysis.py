@@ -6,6 +6,7 @@ from .fs import evaluate, q_ids
 from .registry import INCH, PS, PS_REQ, dwe, fmt_len, fmt_point, ids, register, string
 
 AXES = {"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}
+AXIS_ENUM = list(AXES)
 
 
 def _vec(name: str) -> str:
@@ -91,9 +92,16 @@ def _id(entry: Dict[str, Any]) -> str:
     return value[0] if isinstance(value, list) and value else str(value)
 
 
+def _dot(u, v) -> float:
+    return sum(a * b for a, b in zip(u or (0, 0, 0), v))
+
+
 def _parallel(direction, axis: str) -> bool:
-    ax = AXES[axis.upper()]
-    return abs(sum(a * b for a, b in zip(direction or (0, 0, 0), ax))) > 0.999
+    return abs(_dot(direction, AXES[axis.upper()])) > 0.999
+
+
+def _fmt_dir(v) -> str:
+    return "(" + ", ".join(f"{c:.3f}" for c in v) + ")"
 
 
 def filter_edges(edges: List[Dict[str, Any]], arguments: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -119,7 +127,7 @@ def format_edges(edges: List[Dict[str, Any]]) -> str:
             text += f", radius {fmt_len(e.get('radius', 0))}"
         text += f", mid {fmt_point(e.get('mid', [0, 0, 0]))}"
         if e.get("type") == "LINE":
-            text += f", dir ({', '.join(f'{c:.3f}' for c in e.get('dir', []))})"
+            text += f", dir {_fmt_dir(e.get('dir', []))}"
         lines.append(text)
     return "\n".join(lines)
 
@@ -135,9 +143,7 @@ def filter_faces(faces: List[Dict[str, Any]], arguments: Dict[str, Any]) -> List
         result = [
             f
             for f in result
-            if f.get("type") == "PLANE"
-            and f.get("normal")
-            and sum(a * b for a, b in zip(f["normal"], ax)) * sign > 0.999
+            if f.get("type") == "PLANE" and f.get("normal") and _dot(f["normal"], ax) * sign > 0.999
         ]
     return result
 
@@ -154,14 +160,11 @@ def format_faces(faces: List[Dict[str, Any]]) -> str:
         )
         if f.get("normal") is not None:
             label = "normal" if f.get("type") == "PLANE" else "axis"
-            text += f", {label} ({', '.join(f'{c:.3f}' for c in f['normal'])})"
+            text += f", {label} {_fmt_dir(f['normal'])}"
         if f.get("radius"):
             text += f", radius {fmt_len(f['radius'])}"
         lines.append(text)
     return "\n".join(lines)
-
-
-AXIS_ENUM = ["X", "Y", "Z"]
 
 
 @register(
@@ -236,7 +239,7 @@ def summarize_feature_states(data: Dict[str, Any]) -> str:
         if f.get("suppressed"):
             suppressed.append(f"- {f.get('name')} ({fid})")
         status = (states.get(fid) or {}).get("featureStatus", "OK")
-        if status not in ("OK",) and not f.get("suppressed"):
+        if status != "OK" and not f.get("suppressed"):
             problems.append(f"- {f.get('name')} ({fid}): {status}")
     lines = [f"{len(features)} feature(s), {len(problems)} with problems."]
     if problems:
