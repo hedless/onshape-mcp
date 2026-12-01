@@ -6,7 +6,7 @@ Enhanced Model Context Protocol (MCP) server for programmatic CAD modeling with 
 
 This MCP server provides comprehensive programmatic access to Onshape's REST API, enabling:
 
-### Core Capabilities (86 tools)
+### Core Capabilities (87 tools)
 
 - **Document Discovery** - Search and list projects, find Part Studios, navigate workspaces
 - **Parametric Sketches** - Rectangles, circles, lines, and arcs on standard planes
@@ -198,13 +198,14 @@ All sketch tools support `plane` (Front/Top/Right) and `name` parameters. Dimens
 
 ### Extended Tools (`onshape_mcp/extended`)
 
-All 30 tools are verified live with `scripts/live_test_tools30.py`.
+The first 30 tools are verified live with `scripts/live_test_tools30.py`.
 
 | Tool | Description |
 |------|-------------|
 | `create_sketch` | One sketch with several entities (rectangle, circle, line, arc, polygon, slot) on a default plane, a face or a construction plane |
 | `create_sketch_polygon` | Regular polygon sketch (e.g. hexagon) |
 | `create_sketch_slot` | Straight slot (oblong hole) sketch |
+| `create_sketch_text` | Text sketch in an Onshape font; extrude it raised (ADD) or engraved (REMOVE) |
 | `create_transform` | Move parts by dx/dy/dz, optionally as a copy |
 | `create_rotate_part` | Rotate parts about the global X/Y/Z axis, optionally as a copy |
 | `create_delete_bodies` | Delete parts as a feature |

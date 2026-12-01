@@ -13,6 +13,7 @@ from .registry import (
     PS_REQ,
     boolean,
     dwe,
+    INCH,
     feature_id_of,
     ids,
     num,
@@ -109,6 +110,59 @@ def add_slot(sketch: SketchBuilder, start, end, width: float) -> None:
     sketch.add_arc((sx, sy), r, theta + 90, theta + 270)
 
 
+DEFAULT_FONT = "OpenSans-Regular.ttf"
+FONTS = [
+    "OpenSans-Regular.ttf",
+    "OpenSans-Bold.ttf",
+    "OpenSans-Italic.ttf",
+    "RobotoSlab-Regular.ttf",
+    "AllertaStencil-Regular.ttf",
+]
+
+
+def add_text(
+    sketch: SketchBuilder,
+    text: str,
+    position,
+    height: float,
+    font: str = DEFAULT_FONT,
+    angle: float = 0.0,
+    construction: bool = False,
+) -> None:
+    """Sketch text with Onshape fonts; the closed letter outlines can be extruded.
+
+    ``position`` is the start of the baseline and ``height`` the cap height, both in
+    inches; ``angle`` rotates the baseline in degrees.
+    """
+    if not str(text).strip():
+        raise ValueError("Text must not be empty")
+    if height <= 0:
+        raise ValueError("Text height must be positive")
+    rad = math.radians(angle)
+    x, y = position
+    sketch.entities.append(
+        {
+            "btType": "BTMSketchTextEntity-1761",
+            "entityId": sketch._generate_entity_id("text"),
+            # Onshape reads text and font from the entity's parameters, not plain fields
+            "parameters": [
+                {"btType": "BTMParameterString-149", "value": str(text), "parameterId": "text"},
+                {
+                    "btType": "BTMParameterString-149",
+                    "value": font or DEFAULT_FONT,
+                    "parameterId": "fontName",
+                },
+            ],
+            "ascent": height * INCH,
+            "baselineStartX": x * INCH,
+            "baselineStartY": y * INCH,
+            "baselineDirectionX": math.cos(rad),
+            "baselineDirectionY": math.sin(rad),
+            "isConstruction": construction,
+        }
+    )
+
+
 def add_sketch_entity(sketch: SketchBuilder, entity: Dict[str, Any]) -> None:
     kind = str(entity.get("type", "")).lower()
     construction = bool(entity.get("construction", False))
@@ -130,12 +184,22 @@ def add_sketch_entity(sketch: SketchBuilder, entity: Dict[str, Any]) -> None:
         sketch.add_polygon(
             tuple(entity["center"]), int(entity["sides"]), entity["radius"], construction
         )
+    elif kind == "text":
+        add_text(
+            sketch,
+            entity["text"],
+            tuple(entity.get("position", (0, 0))),
+            entity["height"],
+            entity.get("font", DEFAULT_FONT),
+            entity.get("angle", 0.0),
+            construction,
+        )
     elif kind == "slot":
         add_slot(sketch, tuple(entity["start"]), tuple(entity["end"]), entity["width"])
     else:
         raise ValueError(
             f"Unknown sketch entity type {entity.get('type')!r} "
-            "(use rectangle, circle, line, arc, polygon or slot)"
+            "(use rectangle, circle, line, arc, polygon, slot or text)"
         )
 
 
@@ -190,7 +254,7 @@ PLANE_PROPS = {
     "Create one sketch with several entities on a default plane, a planar face or a "
     "construction plane. Entity types: rectangle {corner1, corner2}, circle {center, radius}, "
     "line {start, end}, arc {center, radius, startAngle, endAngle}, polygon {center, sides, "
-    "radius}, slot {start, end, width}. Points are [x, y] in inches; optional "
+    "radius}, slot {start, end, width}, text {text, position, height, font, angle}. Points are [x, y] in inches; optional "
     "'construction': true.",
     {
         **PS,
@@ -245,6 +309,35 @@ async def create_sketch_polygon(ctx, a):
 async def create_sketch_slot(ctx, a):
     entity = {"type": "slot", "start": a["start"], "end": a["end"], "width": a["width"]}
     return await _add_sketch(ctx, a, [entity], "Slot")
+
+
+@register(
+    "create_sketch_text",
+    "Create a sketch with text in an Onshape font (e.g. labels such as '+24V' or 'GND'). "
+    "Extrude the sketch with create_extrude: ADD for raised text, REMOVE to engrave. "
+    "Sketch on a part face (its deterministic ID as 'plane') to label that face.",
+    {
+        **PS,
+        "name": string("Sketch name", default="Text"),
+        **PLANE_PROPS,
+        "text": string("The text"),
+        "position": {**POINT, "description": "Start of the baseline [x, y] in inches"},
+        "height": num("Cap height of the letters in inches"),
+        "font": string("Onshape font file", default=DEFAULT_FONT, enum=FONTS),
+        "angle": num("Rotation of the baseline in degrees", 0),
+    },
+    PS_REQ + ["text", "height"],
+)
+async def create_sketch_text(ctx, a):
+    entity = {
+        "type": "text",
+        "text": a["text"],
+        "position": a.get("position", [0, 0]),
+        "height": a["height"],
+        "font": a.get("font", DEFAULT_FONT),
+        "angle": a.get("angle", 0),
+    }
+    return await _add_sketch(ctx, a, [entity], "Text")
 
 
 @register(

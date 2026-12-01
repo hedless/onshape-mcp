@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
+  AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent
+  as entity parameters; plain `text`/`fontName` fields are silently dropped by Onshape.
+  Verified live: raised and engraved text on a part face.
 - 30 tools in the new `onshape_mcp/extended` package, registered through a small tool
   registry with shared error handling (Onshape error messages are passed through):
   - Sketch/feature: `create_sketch` (multi-entity, any plane, face or construction plane),

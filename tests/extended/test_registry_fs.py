@@ -13,6 +13,7 @@ EXPECTED = {
     "create_sketch",
     "create_sketch_polygon",
     "create_sketch_slot",
+    "create_sketch_text",
     "create_transform",
     "create_rotate_part",
     "create_delete_bodies",
@@ -43,9 +44,9 @@ EXPECTED = {
 }
 
 
-def test_all_thirty_tools_registered():
+def test_all_extended_tools_registered():
     assert set(TOOLS) == EXPECTED
-    assert len(TOOLS) == 30
+    assert len(TOOLS) == 31
 
 
 def test_schemas_are_consistent():

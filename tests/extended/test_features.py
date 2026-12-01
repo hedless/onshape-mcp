@@ -8,6 +8,7 @@ from onshape_mcp.builders.sketch import SketchBuilder
 from onshape_mcp.extended import run_tool
 from onshape_mcp.extended.features import (
     add_sketch_entity,
+    add_text,
     add_slot,
     build_delete_bodies,
     build_offset_face,
@@ -95,6 +96,7 @@ def test_add_slot_geometry():
         ({"type": "arc", "center": [0, 0], "radius": 1, "startAngle": 0, "endAngle": 90}, 1),
         ({"type": "polygon", "center": [0, 0], "sides": 6, "radius": 1}, 6),
         ({"type": "slot", "start": [0, 0], "end": [2, 0], "width": 0.5}, 4),
+        ({"type": "text", "text": "A", "height": 0.2}, 1),
     ],
 )
 def test_add_sketch_entity(entity, count):
@@ -209,3 +211,34 @@ async def test_set_rollback(ctx):
 
     text = await run_tool("set_rollback", ctx, PS_ARGS)
     assert text == "Rollback bar moved to the end (index 3)."
+
+
+def test_add_text_entity():
+    sketch = SketchBuilder(plane_id="JDC")
+    add_text(sketch, "+24V", (1, 2), 0.5, "OpenSans-Bold.ttf", angle=90)
+    (ent,) = sketch.entities
+    assert ent["btType"] == "BTMSketchTextEntity-1761"
+    params = {p["parameterId"]: p["value"] for p in ent["parameters"]}
+    assert params == {"text": "+24V", "fontName": "OpenSans-Bold.ttf"}
+    assert math.isclose(ent["ascent"], 0.5 * 0.0254)
+    assert math.isclose(ent["baselineStartX"], 0.0254)
+    assert math.isclose(ent["baselineStartY"], 2 * 0.0254)
+    assert math.isclose(ent["baselineDirectionX"], 0, abs_tol=1e-12)
+    assert math.isclose(ent["baselineDirectionY"], 1)
+    with pytest.raises(ValueError, match="empty"):
+        add_text(sketch, "  ", (0, 0), 1)
+    with pytest.raises(ValueError, match="positive"):
+        add_text(sketch, "A", (0, 0), 0)
+
+
+@pytest.mark.asyncio
+async def test_create_sketch_text_tool(ctx):
+    text = await run_tool(
+        "create_sketch_text", ctx, {**PS_ARGS, "plane": "Top", "text": "GND", "height": 0.3}
+    )
+    assert text == "Created sketch 'Text' with 1 entities. Feature ID: F1"
+    payload = ctx.partstudio.add_feature.call_args[0][3]
+    ent = payload["feature"]["entities"][0]
+    params = {p["parameterId"]: p["value"] for p in ent["parameters"]}
+    assert params == {"text": "GND", "fontName": "OpenSans-Regular.ttf"}
+    assert ent["baselineStartX"] == 0
