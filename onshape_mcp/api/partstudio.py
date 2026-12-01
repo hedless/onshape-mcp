@@ -75,6 +75,67 @@ class PartStudioManager:
         )
         return await self.client.post(path, data=feature_data)
 
+    async def modify_feature(
+        self,
+        document_id: str,
+        workspace_id: str,
+        element_id: str,
+        feature_id: str,
+        suppressed: bool | None = None,
+        new_name: str | None = None,
+    ) -> Dict[str, Any]:
+        """Suppress/unsuppress and/or rename an existing feature.
+
+        Reads the current feature definition, changes only the requested fields and
+        posts it back together with the serialization version and source microversion
+        Onshape requires for feature updates.
+
+        Raises:
+            ValueError: If the feature does not exist or nothing is to be changed
+        """
+        if suppressed is None and not new_name:
+            raise ValueError("Nothing to change: give 'suppressed' and/or 'new_name'")
+
+        data = await self.get_features(document_id, workspace_id, element_id)
+        feature = next(
+            (f for f in data.get("features", []) if f.get("featureId") == feature_id), None
+        )
+        if feature is None:
+            raise ValueError(f"Feature '{feature_id}' not found")
+
+        if suppressed is not None:
+            feature["suppressed"] = suppressed
+        if new_name:
+            feature["name"] = new_name
+
+        payload: Dict[str, Any] = {"btType": "BTFeatureDefinitionCall-1406", "feature": feature}
+        if "serializationVersion" in data:
+            payload["serializationVersion"] = data["serializationVersion"]
+        if "sourceMicroversion" in data:
+            payload["sourceMicroversion"] = data["sourceMicroversion"]
+        return await self.update_feature(document_id, workspace_id, element_id, feature_id, payload)
+
+    async def get_mass_properties(
+        self,
+        document_id: str,
+        workspace_id: str,
+        element_id: str,
+        part_ids: List[str] | None = None,
+    ) -> Dict[str, Any]:
+        """Get mass, volume, surface area, centroid and inertia of parts.
+
+        Values are in SI units (kg, m³, m², m). Mass is only meaningful for parts
+        with an assigned material.
+
+        Args:
+            part_ids: Optional part IDs; all parts when omitted (reported per part)
+        """
+        path = f"/api/v9/partstudios/d/{document_id}/w/{workspace_id}/e/{element_id}/massproperties"
+        params: Dict[str, Any] = {"massAsGroup": "false"}
+        if part_ids:
+            params["partId"] = part_ids
+        return await self.client.get(path, params=params)
+
     async def delete_feature(
         self, document_id: str, workspace_id: str, element_id: str, feature_id: str
     ) -> Dict[str, Any]:
