@@ -6,7 +6,7 @@ Enhanced Model Context Protocol (MCP) server for programmatic CAD modeling with 
 
 This MCP server provides comprehensive programmatic access to Onshape's REST API, enabling:
 
-### Core Capabilities (56 tools)
+### Core Capabilities (86 tools)
 
 - **Document Discovery** - Search and list projects, find Part Studios, navigate workspaces
 - **Parametric Sketches** - Rectangles, circles, lines, and arcs on standard planes
@@ -16,6 +16,10 @@ This MCP server provides comprehensive programmatic access to Onshape's REST API
 - **Variable Tables** - Read and write Onshape variable tables for parametric designs
 - **FeatureScript** - Evaluate FeatureScript expressions, get bounding boxes
 - **Mass Properties** - Volume, surface area, mass, centroid and principal inertia per part
+- **Geometry Queries** - List edges and faces with IDs (filter by type/direction), measure distances, check regeneration errors
+- **Part Metadata** - Name, part number, colour and material (with density, feeds mass properties)
+- **Versioning** - Versions, workspaces (branches), copy/rename/trash documents, delete tabs
+- **Assembly Extras** - Bill of materials, assembly mass properties, suppress/rename mates, remove instances
 - **Export** - Export Part Studios and Assemblies to STL, STEP, PARASOLID, GLTF, OBJ
 - **Part Studio Management** - Create and manage Part Studios programmatically
 
@@ -191,6 +195,46 @@ All sketch tools support `plane` (Front/Top/Right) and `name` parameters. Dimens
 | `get_features` | Get all features from a Part Studio |
 | `update_feature` | Suppress, unsuppress and/or rename a Part Studio feature |
 | `get_mass_properties` | Volume, surface area, mass, centroid and principal inertia per part |
+
+### Extended Tools (`onshape_mcp/extended`)
+
+All 30 tools are verified live with `scripts/live_test_tools30.py`.
+
+| Tool | Description |
+|------|-------------|
+| `create_sketch` | One sketch with several entities (rectangle, circle, line, arc, polygon, slot) on a default plane, a face or a construction plane |
+| `create_sketch_polygon` | Regular polygon sketch (e.g. hexagon) |
+| `create_sketch_slot` | Straight slot (oblong hole) sketch |
+| `create_transform` | Move parts by dx/dy/dz, optionally as a copy |
+| `create_rotate_part` | Rotate parts about the global X/Y/Z axis, optionally as a copy |
+| `create_delete_bodies` | Delete parts as a feature |
+| `create_offset_face` | Offset faces along their normal (lengthen/shorten parts) |
+| `create_split_part` | Split parts with a plane, construction plane or planar face |
+| `set_rollback` | Move the rollback bar before a feature or back to the end |
+| `get_edges` | Edges with IDs, type, length, radius, midpoint, direction; filter by body, face, type, axis |
+| `get_faces` | Faces with IDs, type, area, centroid, normal/axis, radius; filter by body, type, normal |
+| `measure_distance` | Minimum distance and closest points between two entities |
+| `check_part_studio_errors` | Features that fail to regenerate, and suppressed features |
+| `get_part_properties` | Part metadata (name, part number, material, appearance, ...) |
+| `set_part_properties` | Set name, description, part number, revision, vendor, project |
+| `set_part_appearance` | Part colour and opacity |
+| `set_part_material` | Material with density (known names or custom density); enables mass, centroid, inertia |
+| `rename_document` | Rename a document / change its description |
+| `copy_document` | Copy a workspace into a new document |
+| `delete_document` | Move a document to the trash |
+| `list_workspaces` | Workspaces (branches) of a document |
+| `create_workspace` | New workspace (branch) from a version |
+| `create_version` | Save a named version |
+| `list_versions` | Versions of a document |
+| `delete_element` | Delete a tab (Part Studio, Assembly, ...) |
+| `delete_assembly_instance` | Remove an instance from an assembly |
+| `update_assembly_feature` | Suppress/unsuppress or rename mates and mate connectors |
+| `get_assembly_mass_properties` | Total mass properties of an assembly |
+| `get_assembly_bom` | Bill of materials (flat or indented) |
+| `delete_variable` | Delete a variable from a Variable Studio |
+
+`set_part_material` adds a small "MCP material" feature (from a Feature Studio created once per
+workspace) because materials set through the metadata API do not feed mass properties.
 
 ### FeatureScript Tools
 

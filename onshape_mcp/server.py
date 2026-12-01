@@ -3,6 +3,7 @@
 import os
 import sys
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 import httpx
 from dotenv import load_dotenv
@@ -37,6 +38,8 @@ from .builders.boolean import BooleanBuilder, BooleanType
 from .builders.shell import ShellBuilder
 from .builders.mirror import MirrorBuilder, MirrorType, MirrorOperation
 from .builders.plane import OffsetPlaneBuilder
+from .extended import TOOLS as EXTENDED_TOOLS, run_tool as run_extended_tool
+from .extended.massprops import format_mass_properties as _format_mass_properties
 from .analysis.interference import check_assembly_interference, format_interference_result
 from .analysis.positioning import get_assembly_positions, set_absolute_position, align_to_face
 
@@ -64,6 +67,22 @@ assembly_manager = AssemblyManager(client)
 featurescript_manager = FeatureScriptManager(client)
 export_manager = ExportManager(client)
 visuals_manager = VisualsManager(client)
+
+
+async def _create_axis_edge_proxy(*args, **kwargs):
+    return await _create_axis_edge(*args, **kwargs)
+
+
+# Managers handed to the extended tools (see onshape_mcp/extended).
+extended_ctx = SimpleNamespace(
+    client=client,
+    partstudio=partstudio_manager,
+    featurescript=featurescript_manager,
+    assembly=assembly_manager,
+    documents=document_manager,
+    variables=variable_manager,
+    axis_edge=_create_axis_edge_proxy,
+)
 
 
 async def _create_axis_edge(document_id: str, workspace_id: str, element_id: str, axis: str) -> str:
@@ -153,49 +172,13 @@ async def _add_partstudio_feature(arguments: dict, feature_data: dict) -> str:
     return result.get("feature", {}).get("featureId", result.get("featureId", "unknown"))
 
 
-def _format_mass_properties(result: dict) -> str:
-    """Render the massproperties response per part in mm / cm³ / g."""
-
-    def first(values: Any) -> float | None:
-        return values[0] if isinstance(values, list) and values else None
-
-    bodies = result.get("bodies", {})
-    if not bodies:
-        return "No parts with mass properties found."
-    lines = ["Mass properties:"]
-    for part_id, body in bodies.items():
-        lines.append(f"\nPart {part_id}:")
-        volume = first(body.get("volume"))
-        if volume is not None:
-            lines.append(f"  Volume: {volume * 1e6:.3f} cm³ ({volume / 0.0254**3:.4f} in³)")
-        area = first(body.get("periphery"))
-        if area is not None:
-            lines.append(f"  Surface area: {area * 1e4:.3f} cm²")
-        mass = first(body.get("mass"))
-        if body.get("hasMass") and mass is not None:
-            lines.append(f"  Mass: {mass * 1000:.3f} g")
-        else:
-            lines.append("  Mass: n/a (no material assigned)")
-        centroid = body.get("centroid") or []
-        if not body.get("hasMass"):
-            # Onshape reports a mass-weighted centroid, all zeros without a material.
-            lines.append("  Centroid: n/a (needs a material)")
-        elif len(centroid) >= 3:
-            cx, cy, cz = (c * 1000 for c in centroid[:3])
-            lines.append(f"  Centroid: ({cx:.3f}, {cy:.3f}, {cz:.3f}) mm")
-        inertia = body.get("principalInertia")
-        if body.get("hasMass") and isinstance(inertia, list) and len(inertia) >= 3:
-            lines.append(
-                "  Principal inertia: "
-                + ", ".join(f"{v * 1e6:.4f}" for v in inertia[:3])
-                + " kg·mm²"
-            )
-    return "\n".join(lines)
-
-
 @app.list_tools()
 async def list_tools() -> list[Tool]:
     """List available MCP tools."""
+    return _base_tools() + [t.tool for t in EXTENDED_TOOLS.values()]
+
+
+def _base_tools() -> list[Tool]:
     return [
         Tool(
             name="create_sketch_rectangle",
@@ -1883,6 +1866,10 @@ async def _create_mate(
 @app.call_tool()
 async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageContent]:
     """Handle tool calls."""
+
+    if name in EXTENDED_TOOLS:
+        text = await run_extended_tool(name, extended_ctx, arguments)
+        return [TextContent(type="text", text=text)]
 
     if name == "create_sketch_rectangle":
         try:

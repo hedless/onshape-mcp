@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 30 tools in the new `onshape_mcp/extended` package, registered through a small tool
+  registry with shared error handling (Onshape error messages are passed through):
+  - Sketch/feature: `create_sketch` (multi-entity, any plane, face or construction plane),
+    `create_sketch_polygon`, `create_sketch_slot`, `create_transform`, `create_rotate_part`,
+    `create_delete_bodies`, `create_offset_face`, `create_split_part`, `set_rollback`.
+  - Analysis (FeatureScript): `get_edges`, `get_faces`, `measure_distance`,
+    `check_part_studio_errors`.
+  - Parts: `get_part_properties`, `set_part_properties`, `set_part_appearance`,
+    `set_part_material` (via a generated "MCP material" feature, so mass properties work).
+  - Documents: `rename_document`, `copy_document`, `delete_document`, `list_workspaces`,
+    `create_workspace`, `create_version`, `list_versions`, `delete_element`.
+  - Assembly/variables: `delete_assembly_instance`, `update_assembly_feature`,
+    `get_assembly_mass_properties`, `get_assembly_bom`, `delete_variable`.
+- `scripts/live_test_tools30.py`: live test of all 30 tools (verified on 2026-12-01).
+
 - `create_shell`: hollow a part by removing faces (open shell) or as a closed hollow body,
   inward or outward, thickness optionally driven by a variable.
 - `create_mirror`: mirror parts (new part or added to the source) or features across the
