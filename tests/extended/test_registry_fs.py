@@ -45,8 +45,8 @@ EXPECTED = {
 
 
 def test_all_extended_tools_registered():
-    assert set(TOOLS) == EXPECTED
-    assert len(TOOLS) == 31
+    assert EXPECTED <= set(TOOLS)
+    assert len(TOOLS) == 131  # 31 general + 100 monitor-stand tools
 
 
 def test_schemas_are_consistent():

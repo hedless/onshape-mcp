@@ -81,6 +81,7 @@ extended_ctx = SimpleNamespace(
     assembly=assembly_manager,
     documents=document_manager,
     variables=variable_manager,
+    visuals=visuals_manager,
     axis_edge=_create_axis_edge_proxy,
 )
 

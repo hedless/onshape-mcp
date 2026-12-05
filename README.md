@@ -237,6 +237,25 @@ The first 30 tools are verified live with `scripts/live_test_tools30.py`.
 `set_part_material` adds a small "MCP material" feature (from a Feature Studio created once per
 workspace) because materials set through the metadata API do not feed mass properties.
 
+### Monitor-Stand Tools (100, millimetres)
+
+A second set of 100 tools for 3D-printed furniture such as a monitor riser with drawers,
+listed in full in [docs/MONITOR_STAND_TOOLS.md](docs/MONITOR_STAND_TOOLS.md):
+
+- **Modelling library (36)**: `create_drawer_cabinet`, `create_drawer`, `create_monitor_riser`,
+  trays, holes (simple, counterbore, countersunk, heat-set inserts, magnets, VESA), cable
+  cut-outs, ventilation slots, grips, handles, rails, stops, ribs, dividers, label recesses,
+  rule-based fillets/chamfers, split for the print bed with alignment pins, grid copies.
+  They are custom features of a generated "MCP Library" Feature Studio, so they stay
+  editable with `set_feature_parameters`.
+- **Print analysis (15)**: dimensions, volumes, bed fit, overhangs, print orientation,
+  filament estimate, wall thickness, small features, clearances/collisions, drawer fit,
+  stability (tipping), edge/face finders.
+- **Design calculators (13)**: ergonomic riser height, drawer layout, deck deflection
+  under monitor load, rib stiffness, tipping, fits, screw/insert holes, VESA, bed split.
+- **Feature Studios (13)**, **variables & configurations (8)**, **assemblies (7)** and
+  **exports (8)**: STL per part, STEP etc., print kit with summary, screenshots, BOM CSV.
+
 ### FeatureScript Tools
 
 | Tool | Description |

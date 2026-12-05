@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 100 monitor-stand tools (millimetres) in `onshape_mcp/extended`, see
+  `docs/MONITOR_STAND_TOOLS.md`:
+  - `library.py` / `library_fs.py` (36): parametric building blocks as custom features of a
+    generated "MCP Library" Feature Studio (cabinet with drawers, drawer, riser, tray, holes,
+    inserts, magnets, VESA, slots, grips, handles, rails, stops, ribs, dividers, rule-based
+    fillets/chamfers, bed split with alignment pins, grid copy). All 24 FeatureScript
+    features were verified live in an evaluation context.
+  - `printing.py` (15): print analysis (bed fit, overhangs, orientation, filament, wall
+    thickness, small features, clearances, collisions, drawer fit, stability).
+  - `calc.py` (13): design calculators (riser height, drawer layout, deflection, tipping,
+    fits, screw holes, VESA, bed split, units).
+  - `studio.py` (13), `config.py` (8), `assembly_more.py` (7), `exporting.py` (8):
+    Feature Studio editing, feature parameters, variables, configurations, tabs, assembly
+    helpers, STL/STEP/print-kit/screenshot/BOM exports.
+- `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
 - `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
   AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent
   as entity parameters; plain `text`/`fontName` fields are silently dropped by Onshape.
