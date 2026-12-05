@@ -18,6 +18,7 @@ smaller Y), Z = height.
 """
 
 import json
+import textwrap
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -1070,24 +1071,19 @@ def _precondition(p: LP) -> str:
 def feature_function(f: LibFeature, precondition: bool = True) -> str:
     """``defineFeature(...)`` expression of one feature."""
     pre = "\n".join(_precondition(p) for p in f.params)
-    head = "    precondition\n    {\n" + _indent(pre, 8) + "\n    }\n" if precondition else ""
+    pad = " " * 8
+    head = (
+        "    precondition\n    {\n" + textwrap.indent(pre, pad) + "\n    }\n"
+        if precondition
+        else ""
+    )
     return (
         "defineFeature(function(context is Context, id is Id, definition is map)\n"
         + head
         + "    {\n        var d = definition;\n"
-        + _indent(_dedent(f.body), 8)
+        + textwrap.indent(textwrap.dedent(f.body).strip("\n"), pad)
         + "\n    })"
     )
-
-
-def _dedent(text: str) -> str:
-    lines = [ln for ln in text.strip("\n").splitlines()]
-    pad = min((len(ln) - len(ln.lstrip()) for ln in lines if ln.strip()), default=0)
-    return "\n".join(ln[pad:] for ln in lines)
-
-
-def _indent(text: str, n: int) -> str:
-    return "\n".join((" " * n + ln) if ln.strip() else "" for ln in text.splitlines())
 
 
 def library_source() -> str:

@@ -5,12 +5,12 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
-from .printing import _part_data, part_data_script, print_estimate, size_of
-from .registry import DW, PS, PS_REQ, dwe, feature_id_of, ids, register, string
+from .fs import evaluate
+from .printing import PRINT_ARGS, bodies_query, estimate_from, part_data_script, size_of
+from .registry import DW, PS, PS_REQ, dwe, feature_id_of, feature_status, ids, register, string
 from .studio import strip_node_ids
-from .tables import FILAMENTS
 
 
 def safe_name(name: str) -> str:
@@ -51,7 +51,12 @@ async def export_part_stl(ctx, a):
     return f"Saved STL ({size / 1024:.0f} KB) to {a['outputPath']}."
 
 
-async def _export_each(ctx, a, folder: Path) -> List[str]:
+# Concurrent STL downloads per tool call (kept small for Onshape's rate limits).
+STL_CONCURRENCY = 3
+
+
+async def _export_each(ctx, a, folder: Path) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Download every (selected) part as its own STL; returns the file notes and parts."""
     d, w, e = dwe(a)
     parts = await ctx.partstudio.get_parts(d, w, e)
     if a.get("partIds"):
@@ -59,16 +64,22 @@ async def _export_each(ctx, a, folder: Path) -> List[str]:
     if not parts:
         raise ValueError("No parts to export")
     used: Dict[str, int] = {}
-    written = []
+    paths = []
     for p in parts:
         base = safe_name(p.get("name") or p.get("partId"))
         used[base] = used.get(base, 0) + 1
         if used[base] > 1:
             base = f"{base}_{used[base]}"
-        path = folder / f"{base}.stl"
-        size = await download_stl(ctx, d, w, e, [p["partId"]], path)
-        written.append(f"{path.name} ({size / 1024:.0f} KB)")
-    return written
+        paths.append(folder / f"{base}.stl")
+    limit = asyncio.Semaphore(STL_CONCURRENCY)
+
+    async def one(p, path):
+        async with limit:
+            size = await download_stl(ctx, d, w, e, [p["partId"]], path)
+        return f"{path.name} ({size / 1024:.0f} KB)"
+
+    written = await asyncio.gather(*(one(p, path) for p, path in zip(parts, paths)))
+    return list(written), parts
 
 
 @register(
@@ -79,7 +90,7 @@ async def _export_each(ctx, a, folder: Path) -> List[str]:
     PS_REQ + ["outputFolder"],
 )
 async def export_all_parts_stl(ctx, a):
-    written = await _export_each(ctx, a, Path(a["outputFolder"]))
+    written, _ = await _export_each(ctx, a, Path(a["outputFolder"]))
     return f"Saved {len(written)} STL file(s) to {a['outputFolder']}:\n" + "\n".join(
         f"- {n}" for n in written
     )
@@ -227,7 +238,7 @@ async def copy_features(ctx, a):
     for f in feats:
         payload = {"btType": "BTFeatureDefinitionCall-1406", "feature": strip_node_ids(f)}
         result = await ctx.partstudio.add_feature(d, w, a["targetElementId"], payload)
-        status = result.get("featureState", {}).get("featureStatus", "OK")
+        status = feature_status(result)
         lines.append(f"- {f.get('name')} -> {feature_id_of(result)} ({status})")
     return f"Copied {len(feats)} feature(s):\n" + "\n".join(lines)
 
@@ -240,24 +251,26 @@ async def copy_features(ctx, a):
         **PS,
         "partIds": ids("Part IDs (default: all)"),
         "outputFolder": string("Local folder"),
-        "material": string("Filament", "PLA", list(FILAMENTS)),
-        "infill": {"type": "number", "default": 20, "description": "Infill percentage"},
+        **PRINT_ARGS,
     },
     PS_REQ + ["outputFolder"],
 )
 async def export_print_kit(ctx, a):
     folder = Path(a["outputFolder"])
-    written = await _export_each(ctx, a, folder)
-    data, names = await _part_data(ctx, a, part_data_script)
-    material = a.get("material", "PLA")
-    lines = [f"Print kit - {material}, {a.get('infill', 20)}% infill", ""]
+    written, parts = await _export_each(ctx, a, folder)
+    names = {p.get("partId"): p.get("name") for p in parts}
+    query = bodies_query([p["partId"] for p in parts])
+    data = await evaluate(ctx, *dwe(a), part_data_script(query)) or []
+    material = a["material"]
+    lines = [f"Print kit - {material}, {a['infill']:g}% infill, {a['wall']:g} mm shells", ""]
     total = 0.0
     for p in data:
-        g, m, c = print_estimate(p["volume"], p["area"], material, a.get("infill", 20), 1.2)
+        g, m, c = estimate_from(a, p["volume"], p["area"])
         total += g
         sx, sy, sz = size_of(p)
         lines.append(
-            f"{names.get(p['id'], p['id'])}: {sx:.1f} x {sy:.1f} x {sz:.1f} mm, ~{g:.0f} g, {m:.1f} m, {c:.2f} EUR"
+            f"{names.get(p['id'], p['id'])}: {sx:.1f} x {sy:.1f} x {sz:.1f} mm, "
+            f"~{g:.0f} g, {m:.1f} m, {c:.2f} EUR"
         )
     lines += ["", f"Total ~{total:.0f} g", "", "Files:"] + written
     (folder / "summary.txt").write_text("\n".join(lines), encoding="utf-8")

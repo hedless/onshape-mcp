@@ -7,7 +7,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .params import feature, p_bool, p_enum, p_quantity, p_query, p_string
-from .registry import DW, DW_REQ, PS, PS_REQ, boolean, dwe, feature_id_of, ids, register, string
+from .registry import (
+    DW,
+    DW_REQ,
+    PS,
+    PS_REQ,
+    boolean,
+    dwe,
+    feature_id_of,
+    feature_status,
+    ids,
+    register,
+    string,
+)
 
 FS_PROPS = {**DW, "elementId": string("Feature Studio element ID")}
 FS_REQ = ["documentId", "workspaceId", "elementId"]
@@ -242,7 +254,7 @@ async def add_custom_feature(ctx, a):
     namespace = f"e{studio['id']}::m{studio['microversionId']}"
     payload = feature(a["featureType"], a.get("name") or a["featureType"], params, namespace)
     result = await ctx.partstudio.add_feature(d, w, e, payload)
-    status = result.get("featureState", {}).get("featureStatus", "OK")
+    status = feature_status(result)
     return f"Added custom feature '{a['featureType']}' (status {status}). Feature ID: {feature_id_of(result)}"
 
 
@@ -350,7 +362,7 @@ async def set_feature_parameters(ctx, a):
     data = await ctx.partstudio.get_features(*dwe(a))
     feat = apply_parameter_values(_find_feature(data, a["featureId"]), a["values"])
     result = await update_feature_json(ctx, a, data, feat)
-    status = (result or {}).get("featureState", {}).get("featureStatus", "OK")
+    status = feature_status(result)
     changed = ", ".join(f"{k} = {v}" for k, v in a["values"].items())
     return f"Updated {feat.get('name')} ({changed}); regeneration status {status}."
 
@@ -484,7 +496,6 @@ async def set_features_suppressed(ctx, a):
 async def delete_features(ctx, a):
     if not a["featureIds"]:
         raise ValueError("Give at least one feature ID")
-    d, w, e = dwe(a)
     for fid in a["featureIds"]:
-        await ctx.client.delete(f"/api/v9/partstudios/d/{d}/w/{w}/e/{e}/features/featureid/{fid}")
+        await ctx.partstudio.delete_feature(*dwe(a), fid)
     return f"Deleted {len(a['featureIds'])} feature(s)."

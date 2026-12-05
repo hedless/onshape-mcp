@@ -59,8 +59,12 @@ def api_error_detail(error: httpx.HTTPStatusError) -> str:
 async def run_tool(name: str, ctx: Any, arguments: Dict[str, Any]) -> str:
     """Run a registered tool and convert failures into an error message."""
     label = name.replace("_", " ")
+    tool = TOOLS[name]
+    defaults = {
+        k: s["default"] for k, s in tool.tool.inputSchema["properties"].items() if "default" in s
+    }
     try:
-        return await TOOLS[name].handler(ctx, arguments or {})
+        return await tool.handler(ctx, {**defaults, **(arguments or {})})
     except httpx.HTTPStatusError as e:
         return f"Error in {label}: {api_error_detail(e)}"
     except KeyError as e:
@@ -110,6 +114,11 @@ def dwe(arguments: Dict[str, Any]):
 
 def feature_id_of(result: Dict[str, Any]) -> str:
     return result.get("feature", {}).get("featureId", result.get("featureId", "unknown"))
+
+
+def feature_status(result: Optional[Dict[str, Any]]) -> str:
+    """Regeneration status of a feature add/update response ("OK" if not reported)."""
+    return (result or {}).get("featureState", {}).get("featureStatus", "OK")
 
 
 INCH = 0.0254

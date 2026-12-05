@@ -3,6 +3,7 @@
 All results are in millimetres. Parts default to every solid part of the Part Studio.
 """
 
+import asyncio
 import itertools
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -69,10 +70,13 @@ async def part_names(ctx, d: str, w: str, e: str) -> Dict[str, str]:
 
 async def _part_data(ctx, a, script_fn) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     d, w, e = dwe(a)
-    data = await evaluate(ctx, d, w, e, script_fn(bodies_query(a.get("partIds"))))
+    data, names = await asyncio.gather(
+        evaluate(ctx, d, w, e, script_fn(bodies_query(a.get("partIds")))),
+        part_names(ctx, d, w, e),
+    )
     if not data:
         raise ValueError("No solid parts found")
-    return data, await part_names(ctx, d, w, e)
+    return data, names
 
 
 def _label(p: Dict[str, Any], names: Dict[str, str]) -> str:
@@ -320,6 +324,21 @@ def print_estimate(
     return grams, metres, cost
 
 
+PRINT_ARGS = {
+    "material": string("Filament", "PLA", list(FILAMENTS)),
+    "infill": num("Infill percentage", 20),
+    "wall": num("Shell thickness in mm (perimeters x line width)", 1.2),
+    "pricePerKg": num("Filament price per kg (default: typical price)"),
+}
+
+
+def estimate_from(a: Dict[str, Any], volume_mm3: float, area_mm2: float):
+    """print_estimate with the PRINT_ARGS of a tool call."""
+    return print_estimate(
+        volume_mm3, area_mm2, a["material"], a["infill"], a["wall"], a.get("pricePerKg")
+    )
+
+
 @register(
     "estimate_print_material",
     "Estimate filament weight, length and cost per part from its volume and surface "
@@ -327,27 +346,16 @@ def print_estimate(
     {
         **PS,
         **PARTS_ARG,
-        "material": string("Filament", "PLA", list(FILAMENTS)),
-        "infill": num("Infill percentage", 20),
-        "wall": num("Shell thickness in mm (perimeters x line width)", 1.2),
-        "pricePerKg": num("Filament price per kg (default: typical price)"),
+        **PRINT_ARGS,
     },
     PS_REQ,
 )
 async def estimate_print_material(ctx, a):
     data, names = await _part_data(ctx, a, part_data_script)
-    material = a.get("material", "PLA")
     tg = tm = tc = 0.0
-    lines = [f"{material}, {a.get('infill', 20):g}% infill, {a.get('wall', 1.2):g} mm shells:"]
+    lines = [f"{a['material']}, {a['infill']:g}% infill, {a['wall']:g} mm shells:"]
     for p in data:
-        g, m, c = print_estimate(
-            p["volume"],
-            p["area"],
-            material,
-            a.get("infill", 20),
-            a.get("wall", 1.2),
-            a.get("pricePerKg"),
-        )
+        g, m, c = estimate_from(a, p["volume"], p["area"])
         tg, tm, tc = tg + g, tm + m, tc + c
         lines.append(f"- {_label(p, names)}: {g:.0f} g, {m:.1f} m, {c:.2f} €")
     lines.append(f"Total: {tg:.0f} g, {tm:.1f} m filament, {tc:.2f} €")

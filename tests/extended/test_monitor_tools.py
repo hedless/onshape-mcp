@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from onshape_mcp.extended import TOOLS, run_tool
-from onshape_mcp.extended.library import centered_grid
+from onshape_mcp.extended.library import _NAMESPACES, centered_grid, library_namespace
 from onshape_mcp.extended.library_fs import (
     FEATURES,
     LIBRARY_MARKER,
@@ -120,6 +120,8 @@ def full_ctx(ctx):
     )
     ctx.client.get_bytes = AsyncMock(return_value=b"solid")
     ctx.partstudio.get_parts = AsyncMock(return_value=[{"partId": "JHD", "name": "Drawer"}])
+    ctx.partstudio.delete_feature = AsyncMock(return_value={})
+    _NAMESPACES.clear()
     ctx.partstudio.get_features = AsyncMock(
         return_value={"features": [feature], "featureStates": {"F1": {"featureStatus": "OK"}}}
     )
@@ -191,3 +193,19 @@ async def test_every_new_tool_runs(name, full_ctx, tmp_path):
     text = await run_tool(name, full_ctx, sample_args(name, tmp_path))
     assert isinstance(text, str) and text
     assert not any(m in text for m in CRASH_MARKERS), text
+
+
+async def test_library_namespace_is_cached_per_workspace(full_ctx):
+    first = await library_namespace(full_ctx, "d", "w")
+    calls = full_ctx.client.get.await_count
+    assert first == "eS::mM"
+    assert await library_namespace(full_ctx, "d", "w") == first
+    assert full_ctx.client.get.await_count == calls
+    full_ctx.client.post.reset_mock()
+    await library_namespace(full_ctx, "d", "w", force=True)
+    assert full_ctx.client.post.await_count == 1  # library source rewritten
+
+
+async def test_run_tool_applies_schema_defaults():
+    text = await run_tool("calc_unit_convert", None, {"value": 2})
+    assert text == "2 in = 50.8 mm"

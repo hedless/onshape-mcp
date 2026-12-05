@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from .params import feature, p_query, p_quantity, p_string
-from .registry import PS, PS_REQ, dwe, feature_id_of, ids, num, register, string
+from .registry import PS, PS_REQ, dwe, feature_id_of, feature_status, ids, num, register, string
 
 PART_PROPS = {**PS, "partId": string("Part ID (from get_parts)")}
 PART_REQ = PS_REQ + ["partId"]
@@ -274,7 +274,7 @@ async def set_part_material(ctx, a):
     namespace = await material_namespace(ctx, d, w)
     payload = material_feature(a["material"], a["partIds"], density, namespace)
     result = await ctx.partstudio.add_feature(d, w, e, payload)
-    status = result.get("featureState", {}).get("featureStatus", "OK")
+    status = feature_status(result)
     if status != "OK":
         raise RuntimeError(f"material feature regenerated with status {status}")
     fid = feature_id_of(result)

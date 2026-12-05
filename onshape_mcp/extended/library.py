@@ -5,7 +5,7 @@ revision changes. All lengths of these tools are millimetres; X = width, Y = dep
 at the smaller Y), Z = height.
 """
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .library_fs import (
     ANGLE,
@@ -28,42 +28,44 @@ from .registry import (
     boolean,
     dwe,
     feature_id_of,
+    feature_status,
     ids,
     num,
     register,
     string,
 )
+from .studio import _studios, studio_path, write_source
 from .tables import INSERTS, SCREWS, VESA
 
 # --- Library Feature Studio --------------------------------------------------------
 
 
+# (documentId, workspaceId) -> namespace of an up-to-date library, so repeated library
+# tools skip the Feature Studio checks. Dropped on install and whenever a feature fails.
+_NAMESPACES: Dict[Tuple[str, str], str] = {}
+
+
 async def library_namespace(ctx, d: str, w: str, force: bool = False) -> str:
     """Namespace of the MCP Library, creating or updating its Feature Studio as needed."""
-    base = f"/api/v9/documents/d/{d}/w/{w}/elements"
-    studios = await ctx.client.get(base, params={"elementType": "FEATURESTUDIO"})
-    studio = next((s for s in studios if s.get("name") == LIBRARY_STUDIO), None)
+    if not force and (d, w) in _NAMESPACES:
+        return _NAMESPACES[(d, w)]
+    studio = next((s for s in await _studios(ctx, d, w) if s.get("name") == LIBRARY_STUDIO), None)
     if studio is None:
-        created = await ctx.client.post(
-            f"/api/v9/featurestudios/d/{d}/w/{w}", data={"name": LIBRARY_STUDIO}
-        )
-        studio_id = created["id"]
+        studio = await ctx.client.post(studio_path(d, w), data={"name": LIBRARY_STUDIO})
         force = True
-    else:
-        studio_id = studio["id"]
-    path = f"/api/v9/featurestudios/d/{d}/w/{w}/e/{studio_id}"
-    current = await ctx.client.get(path)
-    if force or LIBRARY_MARKER not in (current.get("contents") or ""):
-        await ctx.client.post(
-            path,
-            data={
-                "contents": library_source(),
-                "serializationVersion": current.get("serializationVersion"),
-                "sourceMicroversion": current.get("sourceMicroversion"),
-            },
+    sid = studio["id"]
+    if not force:
+        current = await ctx.client.get(studio_path(d, w, sid))
+        force = LIBRARY_MARKER not in (current.get("contents") or "")
+    if force:
+        await write_source(ctx, d, w, sid, library_source())
+    if force or not studio.get("microversionId"):
+        elements = await ctx.client.get(
+            f"/api/v9/documents/d/{d}/w/{w}/elements", params={"elementId": sid}
         )
-    studio = (await ctx.client.get(base, params={"elementId": studio_id}))[0]
-    return f"e{studio['id']}::m{studio['microversionId']}"
+        studio = elements[0]
+    _NAMESPACES[(d, w)] = f"e{sid}::m{studio['microversionId']}"
+    return _NAMESPACES[(d, w)]
 
 
 async def run_library_feature(ctx, a: Dict[str, Any], name: str, values: Dict[str, Any]) -> str:
@@ -71,10 +73,15 @@ async def run_library_feature(ctx, a: Dict[str, Any], name: str, values: Dict[st
     namespace = await library_namespace(ctx, d, w)
     feature_name = a.get("name") or FEATURES[name].title.replace("MCP ", "").capitalize()
     payload = library_payload(name, values, feature_name, namespace)
-    result = await ctx.partstudio.add_feature(d, w, e, payload)
+    try:
+        result = await ctx.partstudio.add_feature(d, w, e, payload)
+    except Exception:
+        _NAMESPACES.pop((d, w), None)
+        raise
     fid = feature_id_of(result)
-    status = result.get("featureState", {}).get("featureStatus", "OK")
+    status = feature_status(result)
     if status != "OK":
+        _NAMESPACES.pop((d, w), None)
         return (
             f"Warning: '{feature_name}' (feature {fid}) regenerated with status {status}. "
             "Check the values (positions, sizes, target parts) and fix it with "
@@ -126,6 +133,8 @@ def lib_tool(
     f = FEATURES[feature_name]
     fixed = fixed or {}
     defaults = defaults or {}
+    # Library features with target parts need them, except mcpAddBox (new part without).
+    parts_required = feature_name != "mcpAddBox" and any(p.kind == PARTS for p in f.params)
     props: Dict[str, Any] = {**PS, "name": string("Feature name (optional)")}
     req = list(PS_REQ)
     for p in f.params:
@@ -141,7 +150,7 @@ def lib_tool(
         props[key] = schema
         if p.default is None and p.id not in defaults and p.kind != PARTS:
             req.append(key)
-        if p.kind == PARTS and p.id == "parts" and feature_name != "mcpAddBox":
+        if p.kind == PARTS and parts_required:
             req.append(key)
     props.update(extra or {})
     if required:
@@ -158,7 +167,7 @@ def lib_tool(
         values.update(fixed)
         if mapper:
             values = mapper(a, values)
-        if any(p.kind == PARTS for p in f.params) and feature_name != "mcpAddBox":
+        if parts_required:
             if not values.get("parts"):
                 raise ValueError("At least one part ID is required (partIds)")
         return await run_library_feature(ctx, a, feature_name, values)

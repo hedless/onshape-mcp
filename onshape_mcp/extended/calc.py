@@ -7,9 +7,9 @@ millimetres, loads kilograms.
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from .printing import print_estimate
+from .printing import PRINT_ARGS, estimate_from
 from .registry import boolean, num, register, string
-from .tables import FILAMENTS, FITS, INSERTS, MODULI, MONITOR_WEIGHTS, SCREWS, VESA
+from .tables import FITS, INSERTS, MODULI, MONITOR_WEIGHTS, SCREWS, VESA
 
 G = 9.81
 
@@ -54,23 +54,24 @@ def riser_height(
         "aspect": string("Aspect ratio", "16:9", ["16:9", "16:10", "21:9", "32:9", "4:3"]),
         "standBottom": num("Desk to bottom of the panel with the monitor's own stand (mm)", 100),
         "belowEye": num("Top of screen below eye level (mm)", 30),
+        "bezel": num("Bezel above the visible panel (mm)", 10),
         "seatHeight": num("Seat height (mm, default 25% of body height)"),
         "eyeHeight": num("Measured seated eye height above the floor (mm, overrides)"),
     },
     [],
 )
 async def calc_monitor_riser_height(ctx, a):
-    w, h = (float(x) for x in a.get("aspect", "16:9").split(":"))
+    w, h = (float(x) for x in a["aspect"].split(":"))
     r = riser_height(
-        a.get("bodyHeightCm", 175),
-        a.get("deskHeight", 740),
-        a.get("diagonal", 27),
-        (w, h),
-        a.get("standBottom", 100),
-        10,
-        a.get("belowEye", 30),
-        a.get("seatHeight"),
-        a.get("eyeHeight"),
+        a["bodyHeightCm"],
+        desk_mm=a["deskHeight"],
+        diagonal_in=a["diagonal"],
+        aspect=(w, h),
+        stand_bottom_mm=a["standBottom"],
+        bezel_mm=a["bezel"],
+        below_eye_mm=a["belowEye"],
+        seat_mm=a.get("seatHeight"),
+        eye_mm=a.get("eyeHeight"),
     )
     lines = [
         f"Seated eye height ~{r['eye']:.0f} mm above the floor (seat {r['seat']:.0f} mm).",
@@ -440,23 +441,13 @@ async def calc_tipping_stability(ctx, a):
     {
         "volumeCm3": num("Part volume (cm³)"),
         "areaCm2": num("Surface area (cm²)", 0),
-        "material": string("Filament", "PLA", list(FILAMENTS)),
-        "infill": num("Infill percentage", 20),
-        "wall": num("Shell thickness (mm)", 1.2),
-        "pricePerKg": num("Price per kg (default: typical)"),
+        **PRINT_ARGS,
     },
     ["volumeCm3"],
 )
 async def calc_print_cost(ctx, a):
     area = a.get("areaCm2") or 6 * (a["volumeCm3"] ** (2 / 3))
-    g, m, c = print_estimate(
-        a["volumeCm3"] * 1000,
-        area * 100,
-        a.get("material", "PLA"),
-        a.get("infill", 20),
-        a.get("wall", 1.2),
-        a.get("pricePerKg"),
-    )
+    g, m, c = estimate_from(a, a["volumeCm3"] * 1000, area * 100)
     return f"~{g:.0f} g, {m:.1f} m of 1.75 mm filament, ~{c:.2f} €."
 
 

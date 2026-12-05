@@ -197,21 +197,16 @@ class OnshapeClient:
     ) -> bytes:
         """GET binary content (e.g. STL or translated files), following redirects.
 
-        Authentication is only sent to the Onshape host itself.
+        httpx drops the Authorization header on redirects to another host.
         """
         headers = {"Authorization": self._get_auth_header(), "Accept": accept}
         self._ensure_client()
         url = f"{self.base_url}{path}"
-        response = await self._client.get(url, params=params, headers=headers)
-        for _ in range(5):
-            if response.status_code not in (301, 302, 303, 307, 308):
-                break
-            location = response.headers.get("location", "")
-            target = location if location.startswith("http") else f"{self.base_url}{location}"
-            same_host = target.startswith(self.base_url)
-            response = await self._client.get(
-                target, headers=headers if same_host else {"Accept": accept}
-            )
+        response = await self._client.get(
+            url, params=params, headers=headers, follow_redirects=True
+        )
+        if response.status_code >= 400:
+            logger.error(f"GET {url} failed with status {response.status_code}")
         response.raise_for_status()
         return response.content
 
