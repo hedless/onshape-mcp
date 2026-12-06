@@ -1,11 +1,16 @@
 """Onshape API client for REST API communication."""
 
 import base64
+import copy
+import json
+import os
+import re
+import time
 from collections import Counter
 from datetime import datetime
 
 import httpx
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from pydantic import BaseModel
 from loguru import logger
 
@@ -16,6 +21,21 @@ class OnshapeCredentials(BaseModel):
     access_key: str
     secret_key: str
     base_url: str = "https://cad.onshape.com"
+
+
+# Seconds a read (GET or FeatureScript evaluation) is reused while nothing in its document
+# changes through this server; 0 disables the cache. Every saved read is one API call less.
+CACHE_TTL = float(os.environ.get("ONSHAPE_MCP_CACHE_TTL", "120"))
+
+_DOC_ID = re.compile(r"/(?:d/)?([0-9a-f]{24})(?=/|$)")
+# Status endpoints that are polled until they change must never be cached.
+_NEVER_CACHE = ("/translations",)
+
+
+def document_of(path: str) -> Optional[str]:
+    """The document ID in an API path, if any."""
+    m = _DOC_ID.search(path)
+    return m.group(1) if m else None
 
 
 class OnshapeClient:
@@ -39,6 +59,9 @@ class OnshapeClient:
         # API calls made by this client (each one counts against the Onshape plan quota)
         self.calls_by_endpoint: Counter = Counter()
         self.reset_usage()
+        self.cache_ttl = CACHE_TTL
+        # key -> (expiry time, document ID, response)
+        self._cache: Dict[Any, Tuple[float, str, Any]] = {}
 
     def _count_call(self, method: str, path: str) -> None:
         """Record one API call, grouped by method and resource (e.g. "GET partstudios")."""
@@ -50,8 +73,42 @@ class OnshapeClient:
     def reset_usage(self) -> None:
         """Reset the API call counter."""
         self.call_count = 0
+        self.cache_hits = 0
         self.calls_by_endpoint.clear()
         self.counting_since = datetime.now()
+
+    # --- read cache ------------------------------------------------------------------
+
+    def _cache_key(self, method: str, path: str, params: Any, data: Any = None):
+        """Cache key for a read in a document, or None if it must not be cached."""
+        if self.cache_ttl <= 0 or any(p in path for p in _NEVER_CACHE):
+            return None
+        doc = document_of(path)
+        if doc is None:
+            return None
+        return (method, path, json.dumps([params, data], sort_keys=True, default=str)), doc
+
+    def _cached(self, key) -> Any:
+        entry = self._cache.get(key)
+        if entry is None or entry[0] < time.monotonic():
+            self._cache.pop(key, None)
+            return None
+        self.cache_hits += 1
+        return copy.deepcopy(entry[2])
+
+    def _store(self, key, doc: str, value: Any) -> None:
+        now = time.monotonic()
+        if len(self._cache) >= 500:  # drop expired entries now and then
+            self._cache = {k: v for k, v in self._cache.items() if v[0] >= now}
+        self._cache[key] = (now + self.cache_ttl, doc, copy.deepcopy(value))
+
+    def clear_cache(self, path: Optional[str] = None) -> None:
+        """Drop cached reads of the document in ``path`` (all reads if it has none)."""
+        doc = document_of(path) if path else None
+        if doc is None:
+            self._cache.clear()
+        else:
+            self._cache = {k: v for k, v in self._cache.items() if v[1] != doc}
 
     async def __aenter__(self):
         """Async context manager entry."""
@@ -123,6 +180,10 @@ class OnshapeClient:
         Returns:
             JSON response data
         """
+        cache = self._cache_key("GET", path, params)
+        if cache and (hit := self._cached(cache[0])) is not None:
+            logger.debug(f"GET {path} served from cache")
+            return hit
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": self._get_auth_header(),
@@ -136,6 +197,8 @@ class OnshapeClient:
         response.raise_for_status()
         result = response.json()
         logger.debug(f"GET {url} response: {self._sanitize_for_logging(result, max_length=500)}")
+        if cache:
+            self._store(*cache, result)
         return result
 
     async def post(
@@ -154,6 +217,14 @@ class OnshapeClient:
         Returns:
             JSON response data
         """
+        # FeatureScript evaluation is read-only; every other POST may change the document.
+        read_only = path.endswith("/featurescript")
+        cache = self._cache_key("POST", path, params, data) if read_only else None
+        if cache and (hit := self._cached(cache[0])) is not None:
+            logger.debug(f"POST {path} served from cache")
+            return hit
+        if not read_only:
+            self.clear_cache(path)
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": self._get_auth_header(),
@@ -185,6 +256,8 @@ class OnshapeClient:
             return {}
         result = response.json()
         logger.debug(f"POST {url} response: {self._sanitize_for_logging(result, max_length=500)}")
+        if cache:
+            self._store(*cache, result)
         return result
 
     async def delete(self, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -204,6 +277,7 @@ class OnshapeClient:
         }
 
         self._ensure_client()
+        self.clear_cache(path)
         self._count_call("DELETE", path)
         response = await self._client.delete(url, params=params, headers=headers)
         response.raise_for_status()

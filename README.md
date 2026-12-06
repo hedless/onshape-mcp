@@ -62,6 +62,11 @@ ONSHAPE_ACCESS_KEY=your_access_key
 ONSHAPE_SECRET_KEY=your_secret_key
 ```
 
+Optional, to save API calls (the free plan allows 2,500 per year):
+- `ONSHAPE_MCP_CACHE_TTL`: seconds a read is reused while this server does not change the
+  document (default 120, `0` turns the cache off).
+- `ONSHAPE_MCP_CACHE_DIR`: folder for the MCP Library cache (default `~/.onshape-mcp`).
+
 ## Getting Onshape API Keys
 
 1. Go to [Onshape Developer Portal](https://dev-portal.onshape.com/)
@@ -233,7 +238,7 @@ The first 30 tools are verified live with `scripts/live_test_tools30.py`.
 | `get_assembly_mass_properties` | Total mass properties of an assembly |
 | `get_assembly_bom` | Bill of materials (flat or indented) |
 | `delete_variable` | Delete a variable from a Variable Studio |
-| `get_api_usage` | Onshape API calls made since server start, per endpoint (plan quota) |
+| `get_api_usage` | Onshape API calls made since server start, per endpoint (plan quota), cache hits; clears the read cache |
 
 `set_part_material` adds a small "MCP material" feature (from a Feature Studio created once per
 workspace) because materials set through the metadata API do not feed mass properties.

@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MCP Library namespace is cached in `~/.onshape-mcp/library_namespaces.json`
   (override with `ONSHAPE_MCP_CACHE_DIR`), so the first library tool after a server
   restart no longer spends 2-4 calls on Feature Studio checks.
+- Read cache in `OnshapeClient`: GET requests and FeatureScript evaluations within a document
+  are reused for 2 minutes (`ONSHAPE_MCP_CACHE_TTL`, 0 = off) until this server changes the
+  document (any other POST or DELETE to it). Translation status polls and requests without a
+  document are never cached. `get_api_usage` reports cache hits and can clear the cache
+  (after edits in the Onshape UI).
 - `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
 - `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
   AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent

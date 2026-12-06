@@ -1,5 +1,5 @@
 """Tests for API call counting (get_api_usage) and the call savings: translation poll
-backoff, part names inside the evaluation, persistent library namespace."""
+backoff, part names inside the evaluation, persistent library namespace, read cache."""
 
 from itertools import islice
 from types import SimpleNamespace
@@ -109,3 +109,69 @@ def test_namespace_cache_ignores_other_revision(namespace_cache, monkeypatch):
     monkeypatch.setattr(library, "_loaded", False)
     library._load_namespaces()
     assert ("d", "w") not in library._NAMESPACES
+
+
+# --- read cache -------------------------------------------------------------------------
+
+DOC = "1d22af446d0bf5b7d1536857"
+FEATURES = f"/api/v9/partstudios/d/{DOC}/w/{'a' * 24}/e/{'b' * 24}/features"
+
+
+async def test_repeated_reads_are_served_from_cache(onshape_client, mock_httpx_client):
+    first = await onshape_client.get(FEATURES)
+    first["changed"] = True  # callers may mutate results without touching the cache
+    second = await onshape_client.get(FEATURES)
+    assert "changed" not in second
+    assert mock_httpx_client.get.await_count == 1
+    assert onshape_client.call_count == 1 and onshape_client.cache_hits == 1
+
+
+async def test_writes_to_the_document_invalidate_its_reads(onshape_client, mock_httpx_client):
+    other = f"/api/v9/documents/d/{'c' * 24}/w/{'a' * 24}/elements"
+    await onshape_client.get(FEATURES)
+    await onshape_client.get(other)
+    await onshape_client.post(FEATURES, data={"feature": {}})  # adds a feature
+    await onshape_client.get(FEATURES)
+    await onshape_client.get(other)
+    assert mock_httpx_client.get.await_count == 3  # only the changed document re-read
+
+
+async def test_featurescript_evaluation_is_cached_per_script(onshape_client, mock_httpx_client):
+    path = FEATURES.replace("/features", "/featurescript")
+    await onshape_client.post(path, data={"script": "a"})
+    await onshape_client.post(path, data={"script": "a"})
+    await onshape_client.post(path, data={"script": "b"})
+    assert mock_httpx_client.post.await_count == 2
+    await onshape_client.get(FEATURES)
+    await onshape_client.post(path, data={"script": "a"})  # evaluation does not invalidate
+    await onshape_client.get(FEATURES)
+    assert mock_httpx_client.get.await_count == 1
+
+
+async def test_polled_and_document_less_reads_are_not_cached(onshape_client, mock_httpx_client):
+    for _ in range(2):
+        await onshape_client.get(f"/api/v6/translations/{'f' * 24}")
+        await onshape_client.get("/api/v9/documents", params={"q": "x"})
+    assert mock_httpx_client.get.await_count == 4
+
+
+async def test_cache_expires_and_can_be_disabled(onshape_client, mock_httpx_client, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("onshape_mcp.api.client.time.monotonic", lambda: clock[0])
+    await onshape_client.get(FEATURES)
+    clock[0] += onshape_client.cache_ttl + 1
+    await onshape_client.get(FEATURES)
+    onshape_client.cache_ttl = 0
+    await onshape_client.get(FEATURES)
+    assert mock_httpx_client.get.await_count == 3
+
+
+async def test_get_api_usage_clears_cache(onshape_client, mock_httpx_client):
+    await onshape_client.get(FEATURES)
+    await onshape_client.get(FEATURES)
+    text = await run_tool(
+        "get_api_usage", SimpleNamespace(client=onshape_client), {"clearCache": True}
+    )
+    assert "1 read(s) served from the cache" in text and "Cache cleared." in text
+    await onshape_client.get(FEATURES)
+    assert mock_httpx_client.get.await_count == 2

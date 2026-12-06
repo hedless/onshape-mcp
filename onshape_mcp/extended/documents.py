@@ -130,8 +130,14 @@ FREE_PLAN_CALLS = 2500
 @register(
     "get_api_usage",
     "Show how many Onshape API calls this server has made since it started (or since the "
-    "last reset), grouped by endpoint. Every call counts against the Onshape plan quota.",
-    {"reset": boolean("Reset the counter after reporting", False)},
+    "last reset), grouped by endpoint, and how many reads the cache saved. Every call counts "
+    "against the Onshape plan quota. Reads are reused for up to 2 minutes while nothing in "
+    "the document changes through this server: after editing the model in the Onshape UI, "
+    "call this with clearCache=true to see the changes immediately.",
+    {
+        "reset": boolean("Reset the counter after reporting", False),
+        "clearCache": boolean("Drop all cached reads", False),
+    },
     [],
 )
 async def get_api_usage(ctx, a):
@@ -139,10 +145,14 @@ async def get_api_usage(ctx, a):
     since = client.counting_since.strftime("%Y-%m-%d %H:%M")
     lines = [
         f"{client.call_count} Onshape API call(s) since {since} "
-        f"({client.call_count / FREE_PLAN_CALLS:.1%} of a {FREE_PLAN_CALLS}-call free plan)."
+        f"({client.call_count / FREE_PLAN_CALLS:.1%} of a {FREE_PLAN_CALLS}-call free plan), "
+        f"{client.cache_hits} read(s) served from the cache."
     ]
     lines += [f"- {k}: {n}" for k, n in client.calls_by_endpoint.most_common()]
     if a["reset"]:
         client.reset_usage()
         lines.append("Counter reset.")
+    if a["clearCache"]:
+        client.clear_cache()
+        lines.append("Cache cleared.")
     return "\n".join(lines)
