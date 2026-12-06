@@ -175,3 +175,17 @@ async def test_get_api_usage_clears_cache(onshape_client, mock_httpx_client):
     assert "1 read(s) served from the cache" in text and "Cache cleared." in text
     await onshape_client.get(FEATURES)
     assert mock_httpx_client.get.await_count == 2
+
+
+async def test_suppressing_features_reads_the_list_once(ctx):
+    feats = [{"featureId": f, "name": f, "suppressed": False} for f in ("F1", "F2", "F3")]
+    ctx.partstudio.get_features = AsyncMock(
+        return_value={"features": feats, "sourceMicroversion": "m0", "serializationVersion": "1"}
+    )
+    ctx.client.post = AsyncMock(side_effect=[{"sourceMicroversion": f"m{i}"} for i in (1, 2, 3)])
+    args = {**PS_ARGS, "featureIds": ["F1", "F2", "F3"]}
+    await run_tool("set_features_suppressed", ctx, args)
+    assert ctx.partstudio.get_features.await_count == 1
+    sent = [c.kwargs["data"] for c in ctx.client.post.await_args_list]
+    assert [p["sourceMicroversion"] for p in sent] == ["m0", "m1", "m2"]
+    assert all(p["feature"]["suppressed"] for p in sent)

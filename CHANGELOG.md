@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   document (any other POST or DELETE to it). Translation status polls and requests without a
   document are never cached. `get_api_usage` reports cache hits and can clear the cache
   (after edits in the Onshape UI).
+- `set_features_suppressed` reads the feature list once and chains the updates on the
+  returned microversion: N + 1 instead of 2 N API calls.
+- `export_screenshots` renders up to 3 views concurrently.
 - `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
 - `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
   AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent

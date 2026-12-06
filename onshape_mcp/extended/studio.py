@@ -477,12 +477,18 @@ async def find_features(ctx, a):
 async def set_features_suppressed(ctx, a):
     if not a["featureIds"]:
         raise ValueError("Give at least one feature ID")
-    state = bool(a.get("suppressed", True))
-    for fid in a["featureIds"]:
-        data = await ctx.partstudio.get_features(*dwe(a))
-        feat = copy.deepcopy(_find_feature(data, fid))
+    state = bool(a["suppressed"])
+    # Read the feature list once (not once per feature) and chain the updates on the
+    # microversion each update returns: N + 1 API calls instead of 2 N.
+    data = await ctx.partstudio.get_features(*dwe(a))
+    feats = [copy.deepcopy(_find_feature(data, fid)) for fid in a["featureIds"]]
+    meta = {k: data[k] for k in ("serializationVersion", "sourceMicroversion") if k in data}
+    for feat in feats:
         feat["suppressed"] = state
-        await update_feature_json(ctx, a, data, feat)
+        result = await update_feature_json(ctx, a, meta, feat) or {}
+        meta.pop("sourceMicroversion", None)
+        if result.get("sourceMicroversion"):
+            meta["sourceMicroversion"] = result["sourceMicroversion"]
     word = "Suppressed" if state else "Unsuppressed"
     return f"{word} {len(a['featureIds'])} feature(s): {', '.join(a['featureIds'])}."
 
