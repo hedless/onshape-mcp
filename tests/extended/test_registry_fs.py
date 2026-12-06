@@ -41,12 +41,13 @@ EXPECTED = {
     "get_assembly_mass_properties",
     "get_assembly_bom",
     "delete_variable",
+    "get_api_usage",
 }
 
 
 def test_all_extended_tools_registered():
     assert EXPECTED <= set(TOOLS)
-    assert len(TOOLS) == 131  # 31 general + 100 monitor-stand tools
+    assert len(TOOLS) == 132  # 32 general + 100 monitor-stand tools
 
 
 def test_schemas_are_consistent():

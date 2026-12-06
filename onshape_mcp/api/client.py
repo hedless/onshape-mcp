@@ -1,6 +1,9 @@
 """Onshape API client for REST API communication."""
 
 import base64
+from collections import Counter
+from datetime import datetime
+
 import httpx
 from typing import Any, Dict, Optional
 from pydantic import BaseModel
@@ -33,6 +36,22 @@ class OnshapeClient:
         self.base_url = credentials.base_url
         self._client: Optional[httpx.AsyncClient] = None
         self._own_client = False
+        # API calls made by this client (each one counts against the Onshape plan quota)
+        self.calls_by_endpoint: Counter = Counter()
+        self.reset_usage()
+
+    def _count_call(self, method: str, path: str) -> None:
+        """Record one API call, grouped by method and resource (e.g. "GET partstudios")."""
+        parts = path.strip("/").split("/")
+        resource = parts[2] if len(parts) > 2 and parts[0] == "api" else parts[0]
+        self.call_count += 1
+        self.calls_by_endpoint[f"{method} {resource}"] += 1
+
+    def reset_usage(self) -> None:
+        """Reset the API call counter."""
+        self.call_count = 0
+        self.calls_by_endpoint.clear()
+        self.counting_since = datetime.now()
 
     async def __aenter__(self):
         """Async context manager entry."""
@@ -112,6 +131,7 @@ class OnshapeClient:
 
         self._ensure_client()
         logger.debug(f"GET {url} with params: {self._sanitize_for_logging(params)}")
+        self._count_call("GET", path)
         response = await self._client.get(url, params=params, headers=headers)
         response.raise_for_status()
         result = response.json()
@@ -144,6 +164,7 @@ class OnshapeClient:
         self._ensure_client()
         logger.debug(f"POST {url} with params: {self._sanitize_for_logging(params)}")
         logger.debug(f"POST {url} data: {self._sanitize_for_logging(data, max_length=1000)}")
+        self._count_call("POST", path)
         response = await self._client.post(url, json=data, params=params, headers=headers)
 
         # Log error details if request failed
@@ -183,6 +204,7 @@ class OnshapeClient:
         }
 
         self._ensure_client()
+        self._count_call("DELETE", path)
         response = await self._client.delete(url, params=params, headers=headers)
         response.raise_for_status()
         if not response.content:
@@ -202,6 +224,7 @@ class OnshapeClient:
         headers = {"Authorization": self._get_auth_header(), "Accept": accept}
         self._ensure_client()
         url = f"{self.base_url}{path}"
+        self._count_call("GET", path)
         response = await self._client.get(
             url, params=params, headers=headers, follow_redirects=True
         )

@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `studio.py` (13), `config.py` (8), `assembly_more.py` (7), `exporting.py` (8):
     Feature Studio editing, feature parameters, variables, configurations, tabs, assembly
     helpers, STL/STEP/print-kit/screenshot/BOM exports.
+- `get_api_usage` tool: the client counts every Onshape API call per endpoint, so usage
+  against the plan quota (2,500 calls/year on the free plan) is visible.
+
+### Changed
+
+- Translation polling (`export_to_file`) backs off from 1 s to 10 s between status checks
+  instead of polling every second: about 14 instead of up to 120 API calls per export.
 - `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
 - `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
   AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent

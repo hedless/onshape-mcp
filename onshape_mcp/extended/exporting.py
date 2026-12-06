@@ -99,6 +99,15 @@ async def export_all_parts_stl(ctx, a):
 TRANSLATION_FORMATS = ["STEP", "IGES", "PARASOLID", "OBJ", "GLTF", "SOLIDWORKS", "ACIS", "3MF"]
 
 
+def poll_delays(first: float = 1.0, factor: float = 2.0, cap: float = 10.0):
+    """Endless backoff delays (1, 2, 4, 8, 10, 10, ... s): every status poll is an API
+    call that counts against the Onshape plan quota."""
+    delay = first
+    while True:
+        yield delay
+        delay = min(delay * factor, cap)
+
+
 async def translate_and_download(ctx, d, w, e, fmt: str, part_id: str = "", timeout: float = 120):
     data: Dict[str, Any] = {"formatName": fmt, "storeInDocument": False}
     if part_id:
@@ -106,11 +115,13 @@ async def translate_and_download(ctx, d, w, e, fmt: str, part_id: str = "", time
     job = await ctx.client.post(f"/api/v11/partstudios/d/{d}/w/{w}/e/{e}/translations", data=data)
     tid = job.get("id")
     waited = 0.0
-    while job.get("requestState") not in ("DONE", "FAILED"):
+    for delay in poll_delays():
+        if job.get("requestState") in ("DONE", "FAILED"):
+            break
         if waited >= timeout:
             raise RuntimeError(f"Translation {tid} still running after {timeout:.0f} s")
-        await asyncio.sleep(1.0)
-        waited += 1.0
+        await asyncio.sleep(delay)
+        waited += delay
         job = await ctx.client.get(f"/api/v6/translations/{tid}")
     if job.get("requestState") == "FAILED":
         raise RuntimeError(f"Translation failed: {job.get('failureReason', 'unknown reason')}")

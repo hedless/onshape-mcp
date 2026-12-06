@@ -233,6 +233,7 @@ The first 30 tools are verified live with `scripts/live_test_tools30.py`.
 | `get_assembly_mass_properties` | Total mass properties of an assembly |
 | `get_assembly_bom` | Bill of materials (flat or indented) |
 | `delete_variable` | Delete a variable from a Variable Studio |
+| `get_api_usage` | Onshape API calls made since server start, per endpoint (plan quota) |
 
 `set_part_material` adds a small "MCP material" feature (from a Feature Studio created once per
 workspace) because materials set through the metadata API do not feed mass properties.
