@@ -6,15 +6,20 @@ Enhanced Model Context Protocol (MCP) server for programmatic CAD modeling with 
 
 This MCP server provides comprehensive programmatic access to Onshape's REST API, enabling:
 
-### Core Capabilities (45 tools)
+### Core Capabilities (87 tools)
 
 - **Document Discovery** - Search and list projects, find Part Studios, navigate workspaces
 - **Parametric Sketches** - Rectangles, circles, lines, and arcs on standard planes
-- **Feature Management** - Extrude, revolve, thicken, fillet, chamfer, boolean, and pattern features
-- **Assembly Management** - Create assemblies, add instances, position parts, create mates (fastened, slider, revolute, cylindrical)
+- **Feature Management** - Extrude, revolve, thicken, fillet, chamfer, shell, mirror, boolean, pattern and offset-plane features; suppress/unsuppress and rename features
+- **Assembly Management** - Create assemblies, add instances, position parts, create mates (fastened, slider, revolute, cylindrical, planar, ball, parallel)
 - **Assembly Analysis** - Interference checking, position verification, face coordinate systems, body details
 - **Variable Tables** - Read and write Onshape variable tables for parametric designs
 - **FeatureScript** - Evaluate FeatureScript expressions, get bounding boxes
+- **Mass Properties** - Volume, surface area, mass, centroid and principal inertia per part
+- **Geometry Queries** - List edges and faces with IDs (filter by type/direction), measure distances, check regeneration errors
+- **Part Metadata** - Name, part number, colour and material (with density, feeds mass properties)
+- **Versioning** - Versions, workspaces (branches), copy/rename/trash documents, delete tabs
+- **Assembly Extras** - Bill of materials, assembly mass properties, suppress/rename mates, remove instances
 - **Export** - Export Part Studios and Assemblies to STL, STEP, PARASOLID, GLTF, OBJ
 - **Part Studio Management** - Create and manage Part Studios programmatically
 
@@ -56,6 +61,11 @@ Or create a `.env` file:
 ONSHAPE_ACCESS_KEY=your_access_key
 ONSHAPE_SECRET_KEY=your_secret_key
 ```
+
+Optional, to save API calls (the free plan allows 2,500 per year):
+- `ONSHAPE_MCP_CACHE_TTL`: seconds a read is reused while this server does not change the
+  document (default 120, `0` turns the cache off).
+- `ONSHAPE_MCP_CACHE_DIR`: folder for the MCP Library cache (default `~/.onshape-mcp`).
 
 ## Getting Onshape API Keys
 
@@ -139,6 +149,9 @@ For complete setup instructions, see [docs/QUICK_START.md](docs/QUICK_START.md).
 | `create_slider_mate` | Create a linear motion mate. First instance slides relative to second. |
 | `create_revolute_mate` | Create a rotational mate. First instance rotates relative to second. |
 | `create_cylindrical_mate` | Create a slide+rotate mate. First instance moves relative to second. |
+| `create_planar_mate` | First instance slides on the plane of the second face and rotates about its normal |
+| `create_ball_mate` | First instance rotates freely about the connector point (ball joint) |
+| `create_parallel_mate` | Keep the connector Z-axes of two faces parallel |
 | `delete_feature` | Delete a feature (mate, mate connector, etc.) from an assembly or Part Studio |
 
 ### Assembly Analysis Tools
@@ -174,6 +187,9 @@ All sketch tools support `plane` (Front/Top/Right) and `name` parameters. Dimens
 | `create_linear_pattern` | Repeat features along an axis (X/Y/Z) with distance and count |
 | `create_circular_pattern` | Repeat features around an axis with count and angle spread |
 | `create_boolean` | Union, subtract, or intersect bodies by deterministic IDs |
+| `create_shell` | Hollow a part: remove faces and keep walls of a given thickness (or closed hollow body) |
+| `create_mirror` | Mirror parts or features across Front/Top/Right or a planar face |
+| `create_offset_plane` | Construction plane offset from Front/Top/Right or a planar face |
 
 ### Variable & Feature Tools
 
@@ -182,6 +198,69 @@ All sketch tools support `plane` (Front/Top/Right) and `name` parameters. Dimens
 | `get_variables` | Get all variables from a Part Studio variable table |
 | `set_variable` | Set or update a variable (e.g., `"0.75 in"`) |
 | `get_features` | Get all features from a Part Studio |
+| `update_feature` | Suppress, unsuppress and/or rename a Part Studio feature |
+| `get_mass_properties` | Volume, surface area, mass, centroid and principal inertia per part |
+
+### Extended Tools (`onshape_mcp/extended`)
+
+The first 30 tools are verified live with `scripts/live_test_tools30.py`.
+
+| Tool | Description |
+|------|-------------|
+| `create_sketch` | One sketch with several entities (rectangle, circle, line, arc, polygon, slot) on a default plane, a face or a construction plane |
+| `create_sketch_polygon` | Regular polygon sketch (e.g. hexagon) |
+| `create_sketch_slot` | Straight slot (oblong hole) sketch |
+| `create_sketch_text` | Text sketch in an Onshape font; extrude it raised (ADD) or engraved (REMOVE) |
+| `create_transform` | Move parts by dx/dy/dz, optionally as a copy |
+| `create_rotate_part` | Rotate parts about the global X/Y/Z axis, optionally as a copy |
+| `create_delete_bodies` | Delete parts as a feature |
+| `create_offset_face` | Offset faces along their normal (lengthen/shorten parts) |
+| `create_split_part` | Split parts with a plane, construction plane or planar face |
+| `set_rollback` | Move the rollback bar before a feature or back to the end |
+| `get_edges` | Edges with IDs, type, length, radius, midpoint, direction; filter by body, face, type, axis |
+| `get_faces` | Faces with IDs, type, area, centroid, normal/axis, radius; filter by body, type, normal |
+| `measure_distance` | Minimum distance and closest points between two entities |
+| `check_part_studio_errors` | Features that fail to regenerate, and suppressed features |
+| `get_part_properties` | Part metadata (name, part number, material, appearance, ...) |
+| `set_part_properties` | Set name, description, part number, revision, vendor, project |
+| `set_part_appearance` | Part colour and opacity |
+| `set_part_material` | Material with density (known names or custom density); enables mass, centroid, inertia |
+| `rename_document` | Rename a document / change its description |
+| `copy_document` | Copy a workspace into a new document |
+| `delete_document` | Move a document to the trash |
+| `list_workspaces` | Workspaces (branches) of a document |
+| `create_workspace` | New workspace (branch) from a version |
+| `create_version` | Save a named version |
+| `list_versions` | Versions of a document |
+| `delete_element` | Delete a tab (Part Studio, Assembly, ...) |
+| `delete_assembly_instance` | Remove an instance from an assembly |
+| `update_assembly_feature` | Suppress/unsuppress or rename mates and mate connectors |
+| `get_assembly_mass_properties` | Total mass properties of an assembly |
+| `get_assembly_bom` | Bill of materials (flat or indented) |
+| `delete_variable` | Delete a variable from a Variable Studio |
+| `get_api_usage` | Onshape API calls made since server start, per endpoint (plan quota), cache hits; clears the read cache |
+
+`set_part_material` adds a small "MCP material" feature (from a Feature Studio created once per
+workspace) because materials set through the metadata API do not feed mass properties.
+
+### Monitor-Stand Tools (100, millimetres)
+
+A second set of 100 tools for 3D-printed furniture such as a monitor riser with drawers,
+listed in full in [docs/MONITOR_STAND_TOOLS.md](docs/MONITOR_STAND_TOOLS.md):
+
+- **Modelling library (36)**: `create_drawer_cabinet`, `create_drawer`, `create_monitor_riser`,
+  trays, holes (simple, counterbore, countersunk, heat-set inserts, magnets, VESA), cable
+  cut-outs, ventilation slots, grips, handles, rails, stops, ribs, dividers, label recesses,
+  rule-based fillets/chamfers, split for the print bed with alignment pins, grid copies.
+  They are custom features of a generated "MCP Library" Feature Studio, so they stay
+  editable with `set_feature_parameters`.
+- **Print analysis (15)**: dimensions, volumes, bed fit, overhangs, print orientation,
+  filament estimate, wall thickness, small features, clearances/collisions, drawer fit,
+  stability (tipping), edge/face finders.
+- **Design calculators (13)**: ergonomic riser height, drawer layout, deck deflection
+  under monitor load, rib stiffness, tipping, fits, screw/insert holes, VESA, bed split.
+- **Feature Studios (13)**, **variables & configurations (8)**, **assemblies (7)** and
+  **exports (8)**: STL per part, STEP etc., print kit with summary, screenshots, BOM CSV.
 
 ### FeatureScript Tools
 

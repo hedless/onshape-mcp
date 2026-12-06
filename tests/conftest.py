@@ -23,6 +23,7 @@ def mock_httpx_client():
     # Default success response
     mock_response = Mock()
     mock_response.json.return_value = {"success": True}
+    mock_response.content = b'{"success": true}'  # raw body (stored by the read cache)
     mock_response.raise_for_status.return_value = None
     mock_response.status_code = 200  # Add status_code for POST/DELETE error logging
     mock_response.text = ""  # Add text attribute for error logging

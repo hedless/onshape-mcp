@@ -101,6 +101,41 @@ class VariableManager:
 
         return variables
 
+    async def _read_variable_list(self, path: str) -> List[Dict[str, Any]]:
+        """Current variables as the flat list the variables POST endpoint expects."""
+        existing = await self.client.get(path)
+        variables: List[Dict[str, Any]] = []
+        for group in existing:
+            for var_data in group.get("variables", []):
+                variables.append(
+                    {
+                        "name": var_data["name"],
+                        "expression": var_data["expression"],
+                        "type": var_data.get("type", "ANY"),
+                        **(
+                            {"description": var_data["description"]}
+                            if var_data.get("description")
+                            else {}
+                        ),
+                    }
+                )
+        return variables
+
+    async def delete_variable(
+        self, document_id: str, workspace_id: str, element_id: str, name: str
+    ) -> Dict[str, Any]:
+        """Delete a variable from a Variable Studio, keeping all others.
+
+        Raises:
+            ValueError: If the variable does not exist
+        """
+        path = f"/api/variables/d/{document_id}/w/{workspace_id}/e/{element_id}/variables"
+        variables = await self._read_variable_list(path)
+        remaining = [v for v in variables if v["name"] != name]
+        if len(remaining) == len(variables):
+            raise ValueError(f"Variable '{name}' not found")
+        return await self.client.post(path, data=remaining)
+
     async def set_variable(
         self,
         document_id: str,
@@ -129,22 +164,7 @@ class VariableManager:
         path = f"/api/variables/d/{document_id}/w/{workspace_id}/e/{element_id}/variables"
 
         # GET existing variables so we don't overwrite them
-        existing = await self.client.get(path)
-        variables: List[Dict[str, Any]] = []
-        for group in existing:
-            for var_data in group.get("variables", []):
-                variables.append(
-                    {
-                        "name": var_data["name"],
-                        "expression": var_data["expression"],
-                        "type": var_data.get("type", "ANY"),
-                        **(
-                            {"description": var_data["description"]}
-                            if var_data.get("description")
-                            else {}
-                        ),
-                    }
-                )
+        variables = await self._read_variable_list(path)
 
         # Update existing or append new
         var_type = _infer_variable_type(expression)

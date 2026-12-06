@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 100 monitor-stand tools (millimetres) in `onshape_mcp/extended`, see
+  `docs/MONITOR_STAND_TOOLS.md`:
+  - `library.py` / `library_fs.py` (36): parametric building blocks as custom features of a
+    generated "MCP Library" Feature Studio (cabinet with drawers, drawer, riser, tray, holes,
+    inserts, magnets, VESA, slots, grips, handles, rails, stops, ribs, dividers, rule-based
+    fillets/chamfers, bed split with alignment pins, grid copy). All 24 FeatureScript
+    features were verified live in an evaluation context.
+  - `printing.py` (15): print analysis (bed fit, overhangs, orientation, filament, wall
+    thickness, small features, clearances, collisions, drawer fit, stability).
+  - `calc.py` (13): design calculators (riser height, drawer layout, deflection, tipping,
+    fits, screw holes, VESA, bed split, units).
+  - `studio.py` (13), `config.py` (8), `assembly_more.py` (7), `exporting.py` (8):
+    Feature Studio editing, feature parameters, variables, configurations, tabs, assembly
+    helpers, STL/STEP/print-kit/screenshot/BOM exports.
+- `get_api_usage` tool: the client counts every Onshape API call per endpoint, so usage
+  against the plan quota (2,500 calls/year on the free plan) is visible.
+
+### Changed
+
+- Translation polling (`export_to_file`) backs off from 1 s to 10 s between status checks
+  instead of polling every second: about 14 instead of up to 120 API calls per export.
+- Print analysis tools (`get_part_dimensions`, `check_overhangs`, ...) read the part names
+  inside the FeatureScript evaluation: one API call instead of two (falls back to two if
+  the combined script is rejected).
+- The MCP Library namespace is cached in `~/.onshape-mcp/library_namespaces.json`
+  (override with `ONSHAPE_MCP_CACHE_DIR`), so the first library tool after a server
+  restart no longer spends 2-4 calls on Feature Studio checks.
+- Read cache in `OnshapeClient`: GET requests and FeatureScript evaluations within a document
+  are reused for 2 minutes (`ONSHAPE_MCP_CACHE_TTL`, 0 = off) until this server changes the
+  document (any other POST or DELETE to it). Translation status polls and requests without a
+  document are never cached. `get_api_usage` reports cache hits and can clear the cache
+  (after edits in the Onshape UI).
+- `set_features_suppressed` reads the feature list once and chains the updates on the
+  returned microversion: N + 1 instead of 2 N API calls.
+- `export_screenshots` renders up to 3 views concurrently.
+- `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
+- `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
+  AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent
+  as entity parameters; plain `text`/`fontName` fields are silently dropped by Onshape.
+  Verified live: raised and engraved text on a part face.
+- 30 tools in the new `onshape_mcp/extended` package, registered through a small tool
+  registry with shared error handling (Onshape error messages are passed through):
+  - Sketch/feature: `create_sketch` (multi-entity, any plane, face or construction plane),
+    `create_sketch_polygon`, `create_sketch_slot`, `create_transform`, `create_rotate_part`,
+    `create_delete_bodies`, `create_offset_face`, `create_split_part`, `set_rollback`.
+  - Analysis (FeatureScript): `get_edges`, `get_faces`, `measure_distance`,
+    `check_part_studio_errors`.
+  - Parts: `get_part_properties`, `set_part_properties`, `set_part_appearance`,
+    `set_part_material` (via a generated "MCP material" feature, so mass properties work).
+  - Documents: `rename_document`, `copy_document`, `delete_document`, `list_workspaces`,
+    `create_workspace`, `create_version`, `list_versions`, `delete_element`.
+  - Assembly/variables: `delete_assembly_instance`, `update_assembly_feature`,
+    `get_assembly_mass_properties`, `get_assembly_bom`, `delete_variable`.
+- `scripts/live_test_tools30.py`: live test of all 30 tools (verified on 2026-12-01).
+
+- `create_shell`: hollow a part by removing faces (open shell) or as a closed hollow body,
+  inward or outward, thickness optionally driven by a variable.
+- `create_mirror`: mirror parts (new part or added to the source) or features across the
+  Front/Top/Right plane or a planar face.
+- `create_offset_plane`: construction plane offset from a default plane or a planar face.
+- `update_feature`: suppress, unsuppress and/or rename an existing Part Studio feature.
+- `get_mass_properties`: volume, surface area, mass, centroid and principal inertia per part
+  (mass, centroid and inertia need an assigned material).
+- `create_planar_mate`, `create_ball_mate`, `create_parallel_mate` assembly mates.
+- `scripts/live_test_extended.py`: live smoke test of the new tools against cad.onshape.com.
+  All of them were verified live on 2026-11-30.
+
 ## [0.4.0] - 2026-09-10
 
 Every feature-creation tool had been rejected by the Onshape API since mid-2026, and a fresh
