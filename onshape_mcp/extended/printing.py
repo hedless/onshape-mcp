@@ -3,7 +3,6 @@
 All results are in millimetres. Parts default to every solid part of the Part Studio.
 """
 
-import asyncio
 import itertools
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -68,15 +67,32 @@ async def part_names(ctx, d: str, w: str, e: str) -> Dict[str, str]:
         return {}
 
 
+def with_names(script: str, query: str) -> str:
+    """Wrap an evaluation script so the same call also returns the part names
+    ({"data": ..., "names": {partId: name}}), saving a separate get_parts call."""
+    return (
+        "function(context is Context, queries) {\n  var names = {};\n"
+        f"  for (var b in evaluateQuery(context, {query}))\n"
+        "    names[transientQueriesToStrings(b)] = try silent(getProperty(context, "
+        '{ "entity" : b, "propertyType" : PropertyType.NAME }));\n'
+        f"  var inner = {script};\n"
+        '  return { "data" : inner(context, queries), "names" : names };\n}'
+    )
+
+
 async def _part_data(ctx, a, script_fn) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     d, w, e = dwe(a)
-    data, names = await asyncio.gather(
-        evaluate(ctx, d, w, e, script_fn(bodies_query(a.get("partIds")))),
-        part_names(ctx, d, w, e),
-    )
+    query = bodies_query(a.get("partIds"))
+    try:
+        result = await evaluate(ctx, d, w, e, with_names(script_fn(query), query)) or {}
+        data, names = result.get("data"), result.get("names") or {}
+    except RuntimeError:
+        # Fallback (two API calls) in case the combined script is rejected.
+        data = await evaluate(ctx, d, w, e, script_fn(query))
+        names = await part_names(ctx, d, w, e)
     if not data:
         raise ValueError("No solid parts found")
-    return data, names
+    return data, {k: v for k, v in names.items() if v}
 
 
 def _label(p: Dict[str, Any], names: Dict[str, str]) -> str:

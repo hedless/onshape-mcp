@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from onshape_mcp.extended import TOOLS, run_tool
-from onshape_mcp.extended.library import _NAMESPACES, centered_grid, library_namespace
+from onshape_mcp.extended.library import centered_grid, library_namespace
 from onshape_mcp.extended.library_fs import (
     FEATURES,
     LIBRARY_MARKER,
@@ -121,7 +121,6 @@ def full_ctx(ctx):
     ctx.client.get_bytes = AsyncMock(return_value=b"solid")
     ctx.partstudio.get_parts = AsyncMock(return_value=[{"partId": "JHD", "name": "Drawer"}])
     ctx.partstudio.delete_feature = AsyncMock(return_value={})
-    _NAMESPACES.clear()
     ctx.partstudio.get_features = AsyncMock(
         return_value={"features": [feature], "featureStates": {"F1": {"featureStatus": "OK"}}}
     )

@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Translation polling (`export_to_file`) backs off from 1 s to 10 s between status checks
   instead of polling every second: about 14 instead of up to 120 API calls per export.
+- Print analysis tools (`get_part_dimensions`, `check_overhangs`, ...) read the part names
+  inside the FeatureScript evaluation: one API call instead of two (falls back to two if
+  the combined script is rejected).
+- The MCP Library namespace is cached in `~/.onshape-mcp/library_namespaces.json`
+  (override with `ONSHAPE_MCP_CACHE_DIR`), so the first library tool after a server
+  restart no longer spends 2-4 calls on Feature Studio checks.
 - `OnshapeClient.get_bytes` for binary downloads (auth only sent to the Onshape host).
 - `create_sketch_text`: text sketches in Onshape fonts (OpenSans, RobotoSlab,
   AllertaStencil), also as a `text` entity in `create_sketch`. Text and font are sent

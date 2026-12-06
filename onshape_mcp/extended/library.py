@@ -5,7 +5,12 @@ revision changes. All lengths of these tools are millimetres; X = width, Y = dep
 at the smaller Y), Z = height.
 """
 
+import json
+import os
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from loguru import logger
 
 from .library_fs import (
     ANGLE,
@@ -42,11 +47,52 @@ from .tables import INSERTS, SCREWS, VESA
 
 # (documentId, workspaceId) -> namespace of an up-to-date library, so repeated library
 # tools skip the Feature Studio checks. Dropped on install and whenever a feature fails.
+# Kept in a small file so it survives server restarts (each check costs 2-4 API calls).
 _NAMESPACES: Dict[Tuple[str, str], str] = {}
+CACHE_FILE = (
+    Path(os.environ.get("ONSHAPE_MCP_CACHE_DIR") or Path.home() / ".onshape-mcp")
+    / "library_namespaces.json"
+)
+_loaded = False
+
+
+def _load_namespaces() -> None:
+    """Fill _NAMESPACES from the cache file once; entries of another library revision
+    are ignored."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if data.get("marker") == LIBRARY_MARKER:
+        for key, namespace in (data.get("namespaces") or {}).items():
+            d, _, w = key.partition("/")
+            _NAMESPACES.setdefault((d, w), namespace)
+
+
+def _save_namespaces() -> None:
+    data = {
+        "marker": LIBRARY_MARKER,
+        "namespaces": {f"{d}/{w}": ns for (d, w), ns in _NAMESPACES.items()},
+    }
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE_FILE.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except OSError as e:
+        logger.warning(f"Could not save the library namespace cache: {e}")
+
+
+def forget_namespace(d: str, w: str) -> None:
+    if _NAMESPACES.pop((d, w), None) is not None:
+        _save_namespaces()
 
 
 async def library_namespace(ctx, d: str, w: str, force: bool = False) -> str:
     """Namespace of the MCP Library, creating or updating its Feature Studio as needed."""
+    _load_namespaces()
     if not force and (d, w) in _NAMESPACES:
         return _NAMESPACES[(d, w)]
     studio = next((s for s in await _studios(ctx, d, w) if s.get("name") == LIBRARY_STUDIO), None)
@@ -65,6 +111,7 @@ async def library_namespace(ctx, d: str, w: str, force: bool = False) -> str:
         )
         studio = elements[0]
     _NAMESPACES[(d, w)] = f"e{sid}::m{studio['microversionId']}"
+    _save_namespaces()
     return _NAMESPACES[(d, w)]
 
 
@@ -76,12 +123,12 @@ async def run_library_feature(ctx, a: Dict[str, Any], name: str, values: Dict[st
     try:
         result = await ctx.partstudio.add_feature(d, w, e, payload)
     except Exception:
-        _NAMESPACES.pop((d, w), None)
+        forget_namespace(d, w)
         raise
     fid = feature_id_of(result)
     status = feature_status(result)
     if status != "OK":
-        _NAMESPACES.pop((d, w), None)
+        forget_namespace(d, w)
         return (
             f"Warning: '{feature_name}' (feature {fid}) regenerated with status {status}. "
             "Check the values (positions, sizes, target parts) and fix it with "

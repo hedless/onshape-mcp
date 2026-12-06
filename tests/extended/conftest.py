@@ -9,6 +9,17 @@ import pytest
 PS_ARGS = {"documentId": "d", "workspaceId": "w", "elementId": "e"}
 
 
+@pytest.fixture(autouse=True)
+def namespace_cache(tmp_path, monkeypatch):
+    """Keep the library namespace cache in memory and a temporary file during tests."""
+    from onshape_mcp.extended import library
+
+    monkeypatch.setattr(library, "CACHE_FILE", tmp_path / "ns.json")
+    monkeypatch.setattr(library, "_loaded", True)
+    library._NAMESPACES.clear()
+    return tmp_path / "ns.json"
+
+
 @pytest.fixture
 def ctx():
     return SimpleNamespace(
