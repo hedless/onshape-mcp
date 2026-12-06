@@ -51,7 +51,7 @@ async def export_part_stl(ctx, a):
     return f"Saved STL ({size / 1024:.0f} KB) to {a['outputPath']}."
 
 
-# Concurrent STL downloads per tool call (kept small for Onshape's rate limits).
+# Concurrent downloads (STL, screenshots) per tool call, kept small for Onshape's rate limits.
 STL_CONCURRENCY = 3
 
 
@@ -144,11 +144,10 @@ async def translate_and_download(ctx, d, w, e, fmt: str, part_id: str = "", time
     PS_REQ + ["outputPath"],
 )
 async def export_to_file(ctx, a):
-    content = await translate_and_download(
-        ctx, *dwe(a), a.get("format", "STEP").upper(), a.get("partId", "")
-    )
+    fmt = a["format"].upper()
+    content = await translate_and_download(ctx, *dwe(a), fmt, a.get("partId", ""))
     Path(a["outputPath"]).write_bytes(content)
-    return f"Saved {a.get('format', 'STEP').upper()} ({len(content) / 1024:.0f} KB) to {a['outputPath']}."
+    return f"Saved {fmt} ({len(content) / 1024:.0f} KB) to {a['outputPath']}."
 
 
 @register(
@@ -206,19 +205,22 @@ VIEWS = ["iso", "front", "back", "left", "right", "top", "bottom"]
 async def export_screenshots(ctx, a):
     folder = Path(a["outputFolder"])
     folder.mkdir(parents=True, exist_ok=True)
-    saved = []
-    for view in a.get("views") or VIEWS:
-        path = folder / f"{view}.png"
-        await ctx.visuals.capture_part_studio(
-            *dwe(a),
-            view=view,
-            output_width=a.get("width", 1200),
-            output_height=a.get("height", 900),
-            show_all_parts=True,
-            output_path=str(path),
-        )
-        saved.append(path.name)
-    return f"Saved {len(saved)} screenshot(s) to {folder}: " + ", ".join(saved)
+    views = a.get("views") or VIEWS
+    limit = asyncio.Semaphore(STL_CONCURRENCY)
+
+    async def one(view):
+        async with limit:
+            await ctx.visuals.capture_part_studio(
+                *dwe(a),
+                view=view,
+                output_width=a["width"],
+                output_height=a["height"],
+                show_all_parts=True,
+                output_path=str(folder / f"{view}.png"),
+            )
+
+    await asyncio.gather(*(one(v) for v in views))
+    return f"Saved {len(views)} screenshot(s) to {folder}: " + ", ".join(f"{v}.png" for v in views)
 
 
 @register(

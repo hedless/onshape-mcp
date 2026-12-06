@@ -1,7 +1,6 @@
 """Onshape API client for REST API communication."""
 
 import base64
-import copy
 import json
 import os
 import re
@@ -26,6 +25,17 @@ class OnshapeCredentials(BaseModel):
 # Seconds a read (GET or FeatureScript evaluation) is reused while nothing in its document
 # changes through this server; 0 disables the cache. Every saved read is one API call less.
 CACHE_TTL = float(os.environ.get("ONSHAPE_MCP_CACHE_TTL", "120"))
+
+JSON_TYPE = "application/json;charset=UTF-8; qs=0.09"
+SECRET_KEYS = {
+    "authorization",
+    "api_key",
+    "secret",
+    "password",
+    "token",
+    "access_key",
+    "secret_key",
+}
 
 _DOC_ID = re.compile(r"/(?:d/)?([0-9a-f]{24})(?=/|$)")
 # Status endpoints that are polled until they change must never be cached.
@@ -60,8 +70,11 @@ class OnshapeClient:
         self.calls_by_endpoint: Counter = Counter()
         self.reset_usage()
         self.cache_ttl = CACHE_TTL
-        # key -> (expiry time, document ID, response)
-        self._cache: Dict[Any, Tuple[float, str, Any]] = {}
+        # key -> (expiry time, document ID, raw JSON response); re-parsing the bytes is
+        # faster than deep-copying the parsed result and keeps cached values immutable.
+        self._cache: Dict[Any, Tuple[float, str, bytes]] = {}
+        token = base64.b64encode(f"{credentials.access_key}:{credentials.secret_key}".encode())
+        self._auth = f"Basic {token.decode()}"
 
     def _count_call(self, method: str, path: str) -> None:
         """Record one API call, grouped by method and resource (e.g. "GET partstudios")."""
@@ -94,13 +107,13 @@ class OnshapeClient:
             self._cache.pop(key, None)
             return None
         self.cache_hits += 1
-        return copy.deepcopy(entry[2])
+        return json.loads(entry[2])
 
-    def _store(self, key, doc: str, value: Any) -> None:
+    def _store(self, key, doc: str, raw: bytes) -> None:
         now = time.monotonic()
         if len(self._cache) >= 500:  # drop expired entries now and then
             self._cache = {k: v for k, v in self._cache.items() if v[0] >= now}
-        self._cache[key] = (now + self.cache_ttl, doc, copy.deepcopy(value))
+        self._cache[key] = (now + self.cache_ttl, doc, raw)
 
     def clear_cache(self, path: Optional[str] = None) -> None:
         """Drop cached reads of the document in ``path`` (all reads if it has none)."""
@@ -129,14 +142,8 @@ class OnshapeClient:
             self._own_client = True
 
     def _get_auth_header(self) -> str:
-        """Generate Basic Auth header from credentials.
-
-        Returns:
-            Authorization header value
-        """
-        auth_string = f"{self.credentials.access_key}:{self.credentials.secret_key}"
-        encoded = base64.b64encode(auth_string.encode()).decode()
-        return f"Basic {encoded}"
+        """Basic Auth header value (computed once from the credentials)."""
+        return self._auth
 
     def _sanitize_for_logging(self, data: Any, max_length: int = 200) -> str:
         """Sanitize sensitive data for logging.
@@ -149,20 +156,9 @@ class OnshapeClient:
             Sanitized string safe for logging
         """
         if isinstance(data, dict):
-            sanitized = {}
-            for k, v in data.items():
-                if k.lower() in {
-                    "authorization",
-                    "api_key",
-                    "secret",
-                    "password",
-                    "token",
-                    "access_key",
-                    "secret_key",
-                }:
-                    sanitized[k] = "***REDACTED***"
-                else:
-                    sanitized[k] = v
+            sanitized = {
+                k: "***REDACTED***" if str(k).lower() in SECRET_KEYS else v for k, v in data.items()
+            }
             return str(sanitized)[:max_length]
 
         result = str(data)
@@ -170,36 +166,59 @@ class OnshapeClient:
             return result[:max_length] + "... (truncated)"
         return result
 
+    def _log(self, label: str, value: Any, max_length: int = 200) -> None:
+        """Debug log; the (possibly large) value is only formatted when debug is on."""
+        logger.opt(lazy=True).debug(
+            "{} {}", lambda: label, lambda: self._sanitize_for_logging(value, max_length)
+        )
+
+    async def _send(self, method: str, path: str, params=None, data=None, accept=JSON_TYPE):
+        """Send one counted request and raise for HTTP errors."""
+        self._ensure_client()
+        url = f"{self.base_url}{path}"
+        headers = {"Authorization": self._auth, "Accept": accept}
+        kwargs: Dict[str, Any] = {"params": params, "headers": headers}
+        if method == "POST":
+            headers["Content-Type"] = JSON_TYPE
+            kwargs["json"] = data
+            self._log(f"POST {url} data:", data, 1000)
+        elif method == "GET" and accept != JSON_TYPE:
+            kwargs["follow_redirects"] = True  # file downloads redirect to storage
+        self._log(f"{method} {url} with params:", params)
+        self._count_call(method, path)
+        response = await getattr(self._client, method.lower())(url, **kwargs)
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError:
+            try:
+                detail = self._sanitize_for_logging(response.json())
+            except Exception:
+                detail = response.text[:500]
+            logger.error(f"{method} {url} failed with status {response.status_code}: {detail}")
+            raise
+        return response
+
+    async def _json(self, method: str, path: str, params=None, data=None, cache=None):
+        response = await self._send(method, path, params, data)
+        if not response.content:
+            return {}
+        result = response.json()
+        self._log(f"{method} {path} response:", result, 500)
+        if cache:
+            self._store(*cache, response.content)
+        return result
+
     async def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Make a GET request to Onshape API.
+        """GET JSON from the Onshape API (served from the read cache when possible).
 
         Args:
             path: API endpoint path (e.g., "/api/v9/documents")
             params: Query parameters
-
-        Returns:
-            JSON response data
         """
         cache = self._cache_key("GET", path, params)
         if cache and (hit := self._cached(cache[0])) is not None:
-            logger.debug(f"GET {path} served from cache")
             return hit
-        url = f"{self.base_url}{path}"
-        headers = {
-            "Authorization": self._get_auth_header(),
-            "Accept": "application/json;charset=UTF-8; qs=0.09",
-        }
-
-        self._ensure_client()
-        logger.debug(f"GET {url} with params: {self._sanitize_for_logging(params)}")
-        self._count_call("GET", path)
-        response = await self._client.get(url, params=params, headers=headers)
-        response.raise_for_status()
-        result = response.json()
-        logger.debug(f"GET {url} response: {self._sanitize_for_logging(result, max_length=500)}")
-        if cache:
-            self._store(*cache, result)
-        return result
+        return await self._json("GET", path, params, cache=cache)
 
     async def post(
         self,
@@ -207,83 +226,29 @@ class OnshapeClient:
         data: Optional[Dict[str, Any]] = None,
         params: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Make a POST request to Onshape API.
+        """POST JSON to the Onshape API.
+
+        FeatureScript evaluations are read-only and cached; every other POST may change
+        the document and drops its cached reads.
 
         Args:
             path: API endpoint path
             data: JSON body data
             params: Query parameters
-
-        Returns:
-            JSON response data
         """
-        # FeatureScript evaluation is read-only; every other POST may change the document.
-        read_only = path.endswith("/featurescript")
-        cache = self._cache_key("POST", path, params, data) if read_only else None
-        if cache and (hit := self._cached(cache[0])) is not None:
-            logger.debug(f"POST {path} served from cache")
-            return hit
-        if not read_only:
+        cache = None
+        if path.endswith("/featurescript"):
+            cache = self._cache_key("POST", path, params, data)
+            if cache and (hit := self._cached(cache[0])) is not None:
+                return hit
+        else:
             self.clear_cache(path)
-        url = f"{self.base_url}{path}"
-        headers = {
-            "Authorization": self._get_auth_header(),
-            "Accept": "application/json;charset=UTF-8; qs=0.09",
-            "Content-Type": "application/json;charset=UTF-8; qs=0.09",
-        }
-
-        self._ensure_client()
-        logger.debug(f"POST {url} with params: {self._sanitize_for_logging(params)}")
-        logger.debug(f"POST {url} data: {self._sanitize_for_logging(data, max_length=1000)}")
-        self._count_call("POST", path)
-        response = await self._client.post(url, json=data, params=params, headers=headers)
-
-        # Log error details if request failed
-        if response.status_code >= 400:
-            try:
-                error_body = response.json()
-                logger.error(
-                    f"POST {url} failed with status {response.status_code}: {self._sanitize_for_logging(error_body)}"
-                )
-            except Exception:
-                logger.error(
-                    f"POST {url} failed with status {response.status_code}: {response.text[:500]}"
-                )
-
-        response.raise_for_status()
-        if not response.content:
-            logger.debug(f"POST {url} returned empty body (status {response.status_code})")
-            return {}
-        result = response.json()
-        logger.debug(f"POST {url} response: {self._sanitize_for_logging(result, max_length=500)}")
-        if cache:
-            self._store(*cache, result)
-        return result
+        return await self._json("POST", path, params, data, cache=cache)
 
     async def delete(self, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Make a DELETE request to Onshape API.
-
-        Args:
-            path: API endpoint path
-            params: Query parameters
-
-        Returns:
-            JSON response data
-        """
-        url = f"{self.base_url}{path}"
-        headers = {
-            "Authorization": self._get_auth_header(),
-            "Accept": "application/json;charset=UTF-8; qs=0.09",
-        }
-
-        self._ensure_client()
+        """DELETE in the Onshape API; drops the cached reads of the document."""
         self.clear_cache(path)
-        self._count_call("DELETE", path)
-        response = await self._client.delete(url, params=params, headers=headers)
-        response.raise_for_status()
-        if not response.content:
-            return {}
-        return response.json()
+        return await self._json("DELETE", path, params)
 
     async def get_bytes(
         self,
@@ -295,17 +260,7 @@ class OnshapeClient:
 
         httpx drops the Authorization header on redirects to another host.
         """
-        headers = {"Authorization": self._get_auth_header(), "Accept": accept}
-        self._ensure_client()
-        url = f"{self.base_url}{path}"
-        self._count_call("GET", path)
-        response = await self._client.get(
-            url, params=params, headers=headers, follow_redirects=True
-        )
-        if response.status_code >= 400:
-            logger.error(f"GET {url} failed with status {response.status_code}")
-        response.raise_for_status()
-        return response.content
+        return (await self._send("GET", path, params, accept=accept)).content
 
     async def close(self):
         """Close the HTTP client and clean up resources."""
