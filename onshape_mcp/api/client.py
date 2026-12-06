@@ -6,7 +6,7 @@ import os
 import re
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 from typing import Any, Dict, Optional, Tuple
@@ -40,6 +40,23 @@ SECRET_KEYS = {
 _DOC_ID = re.compile(r"/(?:d/)?([0-9a-f]{24})(?=/|$)")
 # Status endpoints that are polled until they change must never be cached.
 _NEVER_CACHE = ("/translations",)
+
+
+class RateLimitError(httpx.HTTPStatusError):
+    """Onshape answered 429: the plan's API rate limit is used up for a while."""
+
+
+def rate_limit_message(response: httpx.Response) -> str:
+    try:
+        wait = int(response.headers.get("retry-after", ""))
+    except ValueError:
+        return "Onshape API rate limit reached (429 Too many requests); try again later."
+    until = datetime.now() + timedelta(seconds=wait)
+    span = f"{wait / 3600:.1f} h" if wait >= 3600 else f"{max(wait // 60, 1)} min"
+    return (
+        f"Onshape API rate limit reached (429 Too many requests): Onshape accepts these "
+        f"requests again in about {span} (at {until:%H:%M}). Cached reads still work."
+    )
 
 
 def document_of(path: str) -> Optional[str]:
@@ -195,6 +212,10 @@ class OnshapeClient:
             except Exception:
                 detail = response.text[:500]
             logger.error(f"{method} {url} failed with status {response.status_code}: {detail}")
+            if response.status_code == 429:
+                raise RateLimitError(
+                    rate_limit_message(response), request=response.request, response=response
+                ) from None
             raise
         return response
 

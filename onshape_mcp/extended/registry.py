@@ -12,6 +12,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import httpx
 from mcp.types import Tool
 
+from ..api.client import RateLimitError
+
 Handler = Callable[[Any, Dict[str, Any]], Awaitable[str]]
 
 
@@ -45,6 +47,8 @@ def register(
 
 def api_error_detail(error: httpx.HTTPStatusError) -> str:
     """Short, human readable reason from an Onshape error response."""
+    if isinstance(error, RateLimitError):
+        return str(error)
     detail = ""
     try:
         body = error.response.json()

@@ -5,6 +5,8 @@ from itertools import islice
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
+
 from onshape_mcp.extended import exporting, library, run_tool
 from onshape_mcp.extended.exporting import poll_delays, translate_and_download
 from onshape_mcp.extended.library_fs import LIBRARY_MARKER
@@ -189,3 +191,19 @@ async def test_suppressing_features_reads_the_list_once(ctx):
     sent = [c.kwargs["data"] for c in ctx.client.post.await_args_list]
     assert [p["sourceMicroversion"] for p in sent] == ["m0", "m1", "m2"]
     assert all(p["feature"]["suppressed"] for p in sent)
+
+
+async def test_rate_limit_gives_a_readable_error(onshape_client, mock_httpx_client):
+    response = httpx.Response(
+        429,
+        headers={"retry-after": "25046"},
+        json={"message": "Too many requests.", "status": 429},
+        request=httpx.Request("GET", "https://cad.onshape.com" + FEATURES),
+    )
+    mock_httpx_client.get.return_value = response
+    ctx = SimpleNamespace(
+        client=onshape_client,
+        partstudio=SimpleNamespace(get_features=lambda *a: onshape_client.get(FEATURES)),
+    )
+    text = await run_tool("check_part_studio_errors", ctx, PS_ARGS)
+    assert "rate limit reached" in text and "about 7.0 h" in text
